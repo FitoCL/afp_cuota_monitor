@@ -36,7 +36,7 @@ echo [3/4] Verificando base de datos local...
 ".venv\Scripts\python.exe" -c "import sqlite3; from src.database import init_db, DEFAULT_DB_PATH; init_db(); conn = sqlite3.connect(DEFAULT_DB_PATH); count = conn.execute('SELECT COUNT(*) FROM valores_cuota').fetchone()[0]; conn.close(); exit(0 if count > 0 else 2)"
 if errorlevel 2 (
     echo       Base de datos vacia. Descargando historico 2020-2026 ^(Fondos A-E^)...
-    ".venv\Scripts\python.exe" -c "from src.database import init_db; from src.scraper import extraer_historico_csv, extraer_todos_los_fondos_dia; from src.repository import upsert_cuotas; init_db(); [upsert_cuotas(extraer_historico_csv(f, 2020, 2026)) for f in ['A','B','C','D','E']]; reg = extraer_todos_los_fondos_dia(); upsert_cuotas(reg) if reg else None; print('      Historico 2020-2026 cargado correctamente.')"
+    ".venv\Scripts\python.exe" -c "from datetime import datetime; from src.database import init_db; from src.scraper import extraer_historico_csv, extraer_todos_los_fondos_dia; from src.repository import upsert_cuotas, sincronizar_historial_inversion; init_db(); y = datetime.now().year; [upsert_cuotas(extraer_historico_csv(f, 2020, y)) for f in ['A','B','C','D','E']]; reg = extraer_todos_los_fondos_dia(); upsert_cuotas(reg) if reg else None; sincronizar_historial_inversion(); print(f'      Historico 2020-{y} cargado correctamente.')"
 ) else if errorlevel 1 (
     echo [ERROR] No se pudo inicializar o consultar la base de datos.
     pause
