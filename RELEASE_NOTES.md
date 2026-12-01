@@ -1,7 +1,21 @@
-# Release Notes — AFP Monitor Chile `v1.0.0`
+# Release Notes — AFP Monitor Chile
 
-**Fecha de lanzamiento:** 30-11-2026  
+## 🚀 Versión `v2.0.0` (01-12-2026)
+
 **Stack:** FastAPI + Uvicorn + SQLite (`WAL`) + Vanilla JS (Obsidian HUD) + Chart.js + OpenPyXL
+
+### ✨ Novedades y Mejoras (`v2.0.0`)
+- **Responsive Design Completo para Laptops y Escalado Windows (`<= 1680px` / `max-height: 920px`):**
+  - Soporte nativo para resoluciones `1920x1080` con escalado al **125% (`1536x864`)**, `1366x768` y `1280x720` sin recortes ni desbordes horizontales.
+  - **KPIs superiores:** Se reorganizan en `4 + 3` columnas evitando truncamientos en AFP líder, ganancia del día y mejor mes (`MTD`).
+  - **Paneles inferiores (`Cuota de Mercado`, `Pipeline SP` y `Mi Inversión`):** Rejilla adaptable en `2 columnas + ancho completo` para mostrar la leyenda completa del gráfico circular y todos los controles/métricas de **Mi Inversión** (`Historial`, `Inversión (pesos)`, `Cuotas fijas`, `Guardar`).
+  - **Sidebar derecho (`Ranking`):** Pestaña `Ranking ( 7 )` en una sola línea y tarjetas con `flex-shrink: 0` para evitar el recorte vertical de `Día`, `Mes (MTD)` y `Share`.
+- **Cache-busting CSS (`style.css?v=1.0.2`):** Garantiza recarga inmediata de estilos al actualizar.
+- **Documentación e Instalación:** `README.md` actualizado con instrucciones para **Windows (PowerShell)**, **Linux/macOS**, captura de pantalla actualizada y `.gitignore` configurado.
+
+---
+
+## 📦 Versión `v1.0.0` (30-11-2026)
 
 ---
 
