@@ -43,7 +43,7 @@ if errorlevel 2 (
     exit /b 1
 ) else (
     echo       Base de datos con datos historicos. Sincronizando anio actual desde SP...
-    ".venv\Scripts\python.exe" -c "from datetime import datetime; from src.scraper import extraer_historico_csv, extraer_todos_los_fondos_dia; from src.repository import upsert_cuotas; y = datetime.now().year; [upsert_cuotas(extraer_historico_csv(f, y, y)) for f in ['A','B','C','D','E']]; reg = extraer_todos_los_fondos_dia(); upsert_cuotas(reg) if reg else None; print(f'      Anio {y} y ultimo dia sincronizados ({len(reg) if reg else 0} registros hoy).')"
+    ".venv\Scripts\python.exe" -c "from datetime import datetime; from src.scraper import extraer_historico_csv, extraer_todos_los_fondos_dia; from src.repository import upsert_cuotas, sincronizar_historial_inversion; y = datetime.now().year; [upsert_cuotas(extraer_historico_csv(f, y, y)) for f in ['A','B','C','D','E']]; reg = extraer_todos_los_fondos_dia(); upsert_cuotas(reg) if reg else None; sincronizar_historial_inversion(); print(f'      Anio {y} y ultimo dia sincronizados ({len(reg) if reg else 0} registros hoy).')"
 )
 
 REM 3. Esperar a que el servidor responda antes de abrir el navegador y levantar Uvicorn

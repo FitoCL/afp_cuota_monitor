@@ -213,6 +213,8 @@ def extraer_historico_csv(fondo: str, anio_ini: int, anio_fin: int, fecconf: Opt
             col_mapping.append((current_afp, col_idx, col_idx + 1))
 
     registros: List[CuotaRegistro] = []
+    parsed_rows = []
+    max_weekday_csv = None
     for row in reader:
         if not row or len(row) < 2:
             continue
@@ -220,7 +222,12 @@ def extraer_historico_csv(fondo: str, anio_ini: int, anio_fin: int, fecconf: Opt
         # Validar formato YYYY-MM-DD
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", fecha_raw):
             continue
+        dt_row = datetime.strptime(fecha_raw, "%Y-%m-%d")
+        if dt_row.weekday() < 5 and (max_weekday_csv is None or fecha_raw > max_weekday_csv):
+            max_weekday_csv = fecha_raw
+        parsed_rows.append((fecha_raw, row))
 
+    for fecha_raw, row in parsed_rows:
         for afp, col_vc, col_pat in col_mapping:
             if col_vc < len(row) and col_pat < len(row):
                 vc_str = row[col_vc].strip()
@@ -229,7 +236,8 @@ def extraer_historico_csv(fondo: str, anio_ini: int, anio_fin: int, fecconf: Opt
                     try:
                         vc = parse_num_cl(vc_str)
                         pat = parse_int_cl(pat_str)
-                        es_prov = 1 if (fecconf_iso and fecha_raw > fecconf_iso) else 0
+                        # Solo el último día hábil publicado puede ser provisorio; los días anteriores ya están confirmados
+                        es_prov = 1 if (max_weekday_csv and fecha_raw >= max_weekday_csv) else 0
                         registros.append(CuotaRegistro(
                             fecha=fecha_raw,
                             fondo=fondo,
