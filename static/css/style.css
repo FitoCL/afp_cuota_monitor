@@ -1684,7 +1684,7 @@ html, body {
 }
 
 /* RESPONSIVE BREAKPOINTS */
-@media (max-width: 1480px), (max-height: 850px) {
+@media (max-width: 1680px), (max-height: 920px) {
   html, body {
     height: auto;
     min-height: 100dvh;
