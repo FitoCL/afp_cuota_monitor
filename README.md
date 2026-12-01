@@ -1,0 +1,101 @@
+# AFP Monitor Chile 🇨🇱
+
+Web app ligera y automatizada para monitorear en tiempo real los valores cuota, rentabilidad diaria/mensual/YTD y cuota de mercado del sistema de pensiones en Chile (AFPs: **Capital, Cuprum, Habitat, Modelo, Planvital, Provida, Uno**).
+
+Datos extraídos directamente de la [Superintendencia de Pensiones](https://www.spensiones.cl/apps/valoresCuotaFondo/vcfAFP.php).
+
+---
+
+## 🏗️ Arquitectura y Tecnologías
+
+- **Backend:** FastAPI (Python 3.12)
+- **Base de Datos:** SQLite con modo `WAL` (Write-Ahead Logging) para lecturas concurrentes sin bloqueo.
+- **Frontend:** HTML5 semántico + CSS moderno en modo oscuro + Vanilla JavaScript.
+- **Gráficos:** Chart.js (evolución temporal de valor cuota + distribución de patrimonio).
+- **Ingesta:**
+  - Consulta diaria y liviana a `vcfAFP.php` con BeautifulSoup.
+  - Backfill masivo ultrarrápido vía CSV estructurado `vcfAFPxls.php`.
+  - Mecanismo **UPSERT** con control de bandera `es_provisorio`.
+
+---
+
+## 📁 Estructura del Proyecto
+
+```text
+afp_monitor/
+├── cron/
+│   └── run_daily_sync.sh     # Script para Cloud Scheduler / Cron diario
+├── data/
+│   └── afp_monitor.db        # Base SQLite con índices optimizados
+├── src/
+│   ├── api/
+│   │   ├── main.py           # Aplicación FastAPI y servidor de estáticos
+│   │   └── routes.py         # Endpoints REST (/api/resumen, /api/historico, etc.)
+│   ├── database.py           # Conexión SQLite y DDL
+│   ├── models.py             # Modelos de datos Pydantic
+│   ├── repository.py         # Operaciones UPSERT y analítica financiera
+│   └── scraper.py            # Extractor diario y parser de CSV histórico
+├── static/
+│   ├── css/style.css         # Estilos UI (Dark mode responsive)
+│   └── js/app.js             # Lógica cliente y Chart.js
+├── templates/
+│   └── index.html            # Dashboard principal
+└── requirements.txt
+```
+
+---
+
+## 🚀 Puesta en Marcha Local
+
+### 1. Crear entorno e instalar dependencias
+
+**Windows (PowerShell):**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+**Linux / macOS:**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 2. Inicializar y sincronizar datos
+Para sincronizar el año actual de todos los multifondos (A, B, C, D, E):
+- **Windows:** `.\cron\run_daily_sync.bat`
+- **Linux / macOS:** `./cron/run_daily_sync.sh`
+
+### 3. Iniciar el servidor de desarrollo
+```bash
+uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --reload
+```
+Abre tu navegador en `http://127.0.0.1:8000` o consulta la documentación interactiva OpenAPI en `http://127.0.0.1:8000/docs`.
+
+> Para ver el detalle de funcionalidades de la versión actual, consulta [RELEASE_NOTES.md](RELEASE_NOTES.md).
+
+---
+
+## ⏰ Automatización y Sincronización Automática
+
+La aplicación cuenta con sincronización automática configurada para la ventana en que la Superintendencia de Pensiones publica y actualiza las cuotas (**Lunes a Viernes entre 15:30 y 18:30 hrs de Chile Continental**, zona horaria `America/Santiago`).
+
+### 1. Programador Integrado en FastAPI (Automático)
+El servidor incluye un planificador asíncrono (`src/scheduler.py`) que se activa automáticamente al arrancar FastAPI. Durante la ventana de 15:30 a 18:30 hrs consulta y actualiza periódicamente los valores provisorios y definitivos sin requerir herramientas externas.
+
+Puedes verificar el estado del scheduler en cualquier momento en el endpoint:
+`GET /api/status`
+
+### 2. Sincronización a nivel de Sistema Operativo (Opcional)
+
+- **Windows (Programador de Tareas):**
+  Puedes programar la ejecución del script batch:
+  [cron/run_daily_sync.bat](file:///c:/Users/HP/.gemini/antigravity/scratch/afp_cuota_monitor/cron/run_daily_sync.bat)
+
+- **Linux / Servidores Cloud (Crontab):**
+  ```cron
+  # Ejecutar de lunes a viernes en la ventana de publicación
+  30 15,16,17,18 * * 1-5 /ruta/afp_monitor/cron/run_daily_sync.sh >> /var/log/afp_cron.log 2>&1
+  ```

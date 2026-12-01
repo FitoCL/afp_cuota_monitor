@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AFP Monitor Chile - Telemetría y Valores Cuota en Tiempo Real</title>
+
+  <!-- Tipografía Inter y JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Iconos locales FontAwesome -->
+  <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
+  
+  <!-- Estilos Obsidian HUD -->
+  <link rel="stylesheet" href="/static/css/style.css">
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <!-- BARRA SUPERIOR HUD -->
+  <header class="navbar">
+    <div class="nav-brand">
+      <i class="fa-solid fa-chart-line-up brand-icon"></i>
+      <div>
+        <h1>AFP Monitor Chile</h1>
+        <span class="subtitle">Telemetría de valores cuota, rentabilidad y patrimonio (Superintendencia de Pensiones)</span>
+      </div>
+    </div>
+
+    <!-- Reloj oficial de Chile Continental -->
+    <div class="chile-clock" id="chile-clock" title="Hora oficial de Chile Continental (America/Santiago)">
+      <div class="chile-clock-time" id="chile-clock-time">--:--:--</div>
+      <div class="chile-clock-date" id="chile-clock-date">--</div>
+    </div>
+
+    <div class="nav-actions">
+      <!-- Botón abrir Simulador de Riesgo y Nowcasting -->
+      <button id="btn-open-simulador" class="btn btn-hud-alert" type="button" title="Simulador Predictivo de Pérdidas y Mercados Externos">
+        <i class="fa-solid fa-radar"></i>
+        <span>Simulador Riesgo</span>
+        <span id="nav-alert-badge" class="alert-count-pill">En Vivo</span>
+      </button>
+
+      <!-- Indicador en vivo de estado y scheduler -->
+      <div class="live-pill" id="live-pill" title="Scheduler de sincronización automática activo">
+        <span class="live-indicator"></span>
+        <span id="sync-status">Sincronizando...</span>
+      </div>
+
+      <!-- Botón notificaciones del navegador + personalización -->
+      <div class="notify-control-wrap" id="notify-control-wrap">
+        <button id="btn-notify" class="btn btn-icon" type="button" title="Activar notificaciones del navegador (resumen diario 18:30 hrs Chile)" aria-pressed="false">
+          <i class="fa-solid fa-bell-slash" id="notify-icon"></i>
+        </button>
+        <button id="btn-notify-config" class="btn btn-icon" type="button" title="Personalizar notificaciones y voz J.A.R.V.I.S." aria-expanded="false" aria-controls="notify-popover">
+          <i class="fa-solid fa-sliders"></i>
+        </button>
+        <div id="notify-popover" class="notify-popover hidden" role="dialog" aria-label="Personalizar notificaciones">
+          <div class="notify-popover-header">
+            <span><i class="fa-solid fa-bell"></i> Notificaciones HUD</span>
+            <small>2do Plano Activo</small>
+          </div>
+          <div class="notify-popover-body">
+            <div class="notify-field">
+              <label for="input-notify-trato">Trato / Nombre en voz:</label>
+              <input type="text" id="input-notify-trato" value="señor" maxlength="24" placeholder="Ej: señor, Carlos">
+            </div>
+            <label class="notify-check-row">
+              <input type="checkbox" id="chk-notify-voice" checked>
+              <span>Voz J.A.R.V.I.S. al notificar</span>
+            </label>
+            <label class="notify-check-row">
+              <input type="checkbox" id="chk-notify-1830" checked>
+              <span>Resumen automático 18:30 hrs</span>
+            </label>
+            <button type="button" id="btn-test-notify" class="btn-hud-save" style="width: 100%; justify-content: center; margin-top: 4px;">
+              <i class="fa-solid fa-paper-plane"></i> Probar notificación ahora
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Botón forzar sincronización -->
+      <button id="btn-sync" class="btn btn-primary" type="button" title="Forzar sincronización inmediata con la SP">
+        <i class="fa-solid fa-arrows-rotate" id="sync-spinner"></i>
+        <span>Actualizar SP</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- BANNER DE TARJETAS KPI (Obsidian HUD) -->
+  <section class="kpi-banner">
+    <div class="kpi-card" id="kpi-card-fondo" title="Fondo de pensiones actualmente activo">
+      <div class="kpi-icon blue"><i class="fa-solid fa-layer-group"></i></div>
+      <div class="kpi-data">
+        <div class="kpi-value" id="kpi-fondo-nombre">Fondo A</div>
+        <div class="kpi-label">Multifondo Activo</div>
+        <div class="kpi-sub" id="kpi-fondo-tipo">Más Riesgoso (Renta Variable)</div>
+      </div>
+    </div>
+
+    <div class="kpi-card" id="kpi-card-lider" title="AFP con mayor valor cuota en el fondo seleccionado">
+      <div class="kpi-icon yellow"><i class="fa-solid fa-trophy"></i></div>
+      <div class="kpi-data">
+        <div class="kpi-value" id="kpi-top-cuota">--</div>
+        <div class="kpi-label">AFP Líder Cuota</div>
+        <div class="kpi-sub" id="kpi-top-cuota-sub">-- CLP</div>
+      </div>
+    </div>
+
+    <div class="kpi-card" id="kpi-card-dia" title="Mayor rentabilidad registrada en la última jornada hábil">
+      <div class="kpi-icon green"><i class="fa-solid fa-arrow-trend-up"></i></div>
+      <div class="kpi-data">
+        <div class="kpi-value" id="kpi-top-dia">--</div>
+        <div class="kpi-label">Mayor Ganancia Día</div>
+        <div class="kpi-sub" id="kpi-top-dia-sub">Rendimiento diario</div>
+      </div>
+    </div>
+
+    <div class="kpi-card" id="kpi-card-mes" title="Rentabilidad acumulada en lo que va del mes (MTD)">
+      <div class="kpi-icon purple"><i class="fa-solid fa-calendar-check"></i></div>
+      <div class="kpi-data">
+        <div class="kpi-value" id="kpi-top-mes">--</div>
+        <div class="kpi-label">Mejor Mes (MTD)</div>
+        <div class="kpi-sub" id="kpi-top-mes-sub">Acumulado mensual</div>
+      </div>
+    </div>
+
+    <div class="kpi-card" id="kpi-card-patrimonio" title="Patrimonio total bajo administración en este fondo">
+      <div class="kpi-icon cyan"><i class="fa-solid fa-vault"></i></div>
+      <div class="kpi-data">
+        <div class="kpi-value" id="kpi-patrimonio-total">--</div>
+        <div class="kpi-label">Patrimonio del Fondo</div>
+        <div class="kpi-sub">Total 7 AFPs activas</div>
+      </div>
+    </div>
+
+    <div class="kpi-card" id="kpi-card-estado" title="Estado de confirmación de los valores según la SP">
+      <div class="kpi-icon red" id="kpi-icon-estado"><i class="fa-solid fa-shield-check"></i></div>
+      <div class="kpi-data">
+        <div class="kpi-value small" id="kpi-estado-texto">Confirmados</div>
+        <div class="kpi-label">Estado de Datos SP</div>
+        <div class="kpi-sub" id="kpi-fecha-cuota">Fecha: --</div>
+      </div>
+    </div>
+
+    <div class="kpi-card kpi-static" title="Horario programado de actualización automática">
+      <div class="kpi-icon slate"><i class="fa-solid fa-clock-rotate-left"></i></div>
+      <div class="kpi-data">
+        <div class="kpi-value small" id="kpi-scheduler-time">15:30 - 18:30</div>
+        <div class="kpi-label">Sincronización Diaria</div>
+        <div class="kpi-sub">Lun a Vie (Chile)</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- DISTRIBUCIÓN PRINCIPAL DASHBOARD HUD -->
+  <main class="dashboard-layout">
+    <!-- PANEL PRINCIPAL (TELEMETRIA, GRÁFICOS Y SEGMENTADORES) -->
+    <section class="main-telemetry-container">
+      
+      <!-- TOOLBAR DE SEGMENTACIÓN MULTIFONDOS, DÍA, MES Y AÑO -->
+      <div class="hud-toolbar">
+        <!-- Segmentador de Multifondos -->
+        <div class="toolbar-group">
+          <span class="group-label"><i class="fa-solid fa-layer-group"></i> Fondo:</span>
+          <div class="pill-filters" id="fondos-pills">
+            <button class="pill active" type="button" data-fondo="A">Fondo A</button>
+            <button class="pill" type="button" data-fondo="B">Fondo B</button>
+            <button class="pill" type="button" data-fondo="C">Fondo C</button>
+            <button class="pill" type="button" data-fondo="D">Fondo D</button>
+            <button class="pill" type="button" data-fondo="E">Fondo E</button>
+          </div>
+        </div>
+
+        <!-- Segmentadores temporales: Año, Mes y Día -->
+        <div class="toolbar-group segmentadores-temporales">
+          <span class="group-label"><i class="fa-solid fa-calendar-days"></i> Periodo:</span>
+          
+          <!-- Segmentador Año -->
+          <div class="select-wrapper">
+            <label for="select-anio" class="sr-only">Año</label>
+            <select id="select-anio" class="form-select-hud">
+              <option value="all">Año: Todos</option>
+              <option value="2026" selected>2026</option>
+            </select>
+          </div>
+
+          <!-- Segmentador Mes -->
+          <div class="select-wrapper">
+            <label for="select-mes" class="sr-only">Mes</label>
+            <select id="select-mes" class="form-select-hud">
+              <option value="all" selected>Mes: Todos</option>
+              <option value="1">Enero</option>
+              <option value="2">Febrero</option>
+              <option value="3">Marzo</option>
+              <option value="4">Abril</option>
+              <option value="5">Mayo</option>
+              <option value="6">Junio</option>
+              <option value="7">Julio</option>
+              <option value="8">Agosto</option>
+              <option value="9">Septiembre</option>
+              <option value="10">Octubre</option>
+              <option value="11">Noviembre</option>
+              <option value="12">Diciembre</option>
+            </select>
+          </div>
+
+          <!-- Segmentador Día Específico (Selector interactivo) -->
+          <div class="select-wrapper">
+            <label for="select-dia" class="sr-only">Día</label>
+            <select id="select-dia" class="form-select-hud">
+              <option value="latest" selected>Día: Último publicado</option>
+              <!-- Rellenado dinámicamente con fechas disponibles -->
+            </select>
+          </div>
+        </div>
+
+        <!-- Buscador / Filtro rápido de AFP -->
+        <div class="toolbar-group search-group">
+          <i class="fa-solid fa-magnifying-glass search-icon"></i>
+          <input type="search" id="search-afp" placeholder="Filtrar AFP..." class="search-input" autocomplete="off">
+        </div>
+      </div>
+
+      <!-- ZONA DE GRÁFICO DIVIDIDA CON PANEL DE ÚLTIMO VALOR CUOTA PUBLICADO -->
+      <div class="telemetry-split-grid">
+        <!-- Gráfico Principal de Evolución -->
+        <div class="chart-panel-card">
+          <div class="chart-header">
+            <div class="chart-title-wrap">
+              <i class="fa-solid fa-chart-line"></i>
+              <div>
+                <h2 id="chart-main-title">Evolución Histórica de Valor Cuota (CLP)</h2>
+                <span class="chart-subtitle" id="chart-main-subtitle">Serie cronológica de las 7 administradoras para el periodo seleccionado</span>
+              </div>
+            </div>
+            <div class="chart-legend-chips" id="chart-legend-chips">
+              <!-- Chips interactivos generados dinámicamente -->
+            </div>
+          </div>
+
+          <div class="chart-canvas-container">
+            <canvas id="chartCuotas"></canvas>
+          </div>
+        </div>
+
+        <!-- PANEL DE ÚLTIMO VALOR CUOTA PUBLICADO -->
+        <div class="latest-cuota-hud-card">
+          <div class="latest-card-header">
+            <div class="latest-header-title">
+              <i class="fa-solid fa-clock-rotate-left"></i>
+              <div>
+                <h3>Último Valor Publicado</h3>
+                <span class="latest-sub" id="latest-panel-date">Fecha SP: Cargando...</span>
+              </div>
+            </div>
+            <!-- Caja de Desfase movida al lado derecho del encabezado -->
+            <div class="desfase-explanation-box compact">
+              <i class="fa-solid fa-info-circle"></i>
+              <div>
+                <strong>Desfase normativo de publicación:</strong>
+                <p id="desfase-calc-text">Plazo legal SP: T+1 a T+2 días hábiles tras el cierre.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Lista de Valores Cuota del último día publicado (sin scroll) -->
+          <div class="latest-afp-items-list" id="latest-afp-items-list">
+            <!-- Rellenado dinámicamente por app.js -->
+          </div>
+        </div>
+      </div>
+
+      <!-- SEGUNDA FILA: CUOTA DE MERCADO Y ESPECIFICACIONES -->
+      <div class="telemetry-bottom-grid">
+        <!-- Gráfico de Dona / Share de Mercado -->
+        <div class="hud-card share-card">
+          <div class="hud-card-header">
+            <h3><i class="fa-solid fa-chart-pie"></i> Cuota de Mercado (Patrimonio)</h3>
+            <span class="badge badge-accent">Total Administrado</span>
+          </div>
+          <div class="donut-wrapper">
+            <canvas id="chartShare"></canvas>
+          </div>
+        </div>
+
+        <!-- Panel de Especificaciones e Información Oficial -->
+        <div class="hud-card info-card">
+          <div class="hud-card-header">
+            <h3><i class="fa-solid fa-circle-info"></i> Pipeline e Ingesta SP</h3>
+            <span class="badge badge-info">SP Chile</span>
+          </div>
+          <div class="info-content-list">
+            <div class="info-item">
+              <i class="fa-solid fa-building-columns"></i>
+              <div>
+                <strong>Superintendencia de Pensiones</strong>
+                <p>Datos oficiales de spensiones.cl (vcfAFP.php y vcfAFPxls.php).</p>
+              </div>
+            </div>
+            <div class="info-item">
+              <i class="fa-solid fa-rotate"></i>
+              <div>
+                <strong>Sincronización Automática</strong>
+                <p>Lun-Vie 15:30 a 18:30 hrs (Chile) con upsert provisorio y confirmado.</p>
+              </div>
+            </div>
+            <div class="info-item">
+              <i class="fa-solid fa-database"></i>
+              <div>
+                <strong>SQLite WAL + FastAPI</strong>
+                <p>Persistencia permanente local sin bloqueos.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANEL DE SEGUIMIENTO PERSONAL DE INVERSIÓN EN PESOS Y CUOTAS FIJAS -->
+        <div class="hud-card investment-hud-card" id="investment-hud-card">
+          <div class="hud-card-header" style="margin-bottom: 2px;">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <h3><i class="fa-solid fa-sliders"></i> Mi Inversión</h3>
+              <div class="pill-filters" id="inv-tipo-pills" role="group" aria-label="Tipo de inversión">
+                <button type="button" class="pill active" data-tipo="obligatorio">Obligatorio</button>
+                <button type="button" class="pill" data-tipo="apv">APV</button>
+                <button type="button" class="pill" data-tipo="cuenta2">Cuenta 2</button>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <span class="badge badge-accent" id="inv-status-badge">Sin configurar</span>
+              <button type="button" id="btn-inv-historial" class="btn-mini-hist" title="Abrir historial diario de mi inversión">
+                <i class="fa-solid fa-table-list"></i> Historial
+              </button>
+            </div>
+          </div>
+
+          <!-- Resumen en vivo en pesos (último cierre SP + anticipo Nowcast antes que notifique la AFP) -->
+          <div class="inv-live-metrics" id="inv-live-metrics">
+            <div class="inv-metric-box inv-metric-saldo">
+              <span class="inv-m-label">Saldo SP (<span id="inv-lbl-cuotas">--</span> cuo)</span>
+              <strong class="inv-m-val" id="inv-saldo-sp">--</strong>
+            </div>
+            <div class="inv-metric-box">
+              <span class="inv-m-label">Rent. Día SP</span>
+              <strong class="inv-m-val" id="inv-dia-clp">--</strong>
+            </div>
+            <div class="inv-metric-box inv-metric-highlight" title="Rentabilidad estimada de hoy según mercados en vivo antes que notifique tu AFP">
+              <span class="inv-m-label">Anticipo Hoy (Nowcast)</span>
+              <strong class="inv-m-val" id="inv-nowcast-clp">--</strong>
+            </div>
+            <div class="inv-metric-box">
+              <span class="inv-m-label">Ganancia Total</span>
+              <strong class="inv-m-val" id="inv-total-clp">--</strong>
+            </div>
+          </div>
+
+          <!-- Formulario de configuración permanente estilo DGA -->
+          <form id="form-mi-inversion" class="inv-config-form" novalidate>
+            <div class="inv-form-desc-row">
+              <span class="inv-form-desc">Deja ambos campos vacíos para limpiar. Se guarda permanentemente.</span>
+              <span id="inv-save-feedback" class="inv-feedback-msg" role="status"></span>
+            </div>
+            <div class="inv-inputs-grid">
+              <div class="inv-field">
+                <label for="inv-select-afp">AFP / Fondo:</label>
+                <div class="inv-dual-select">
+                  <select id="inv-select-afp" class="form-select-hud" aria-label="AFP de mi inversión">
+                    <option value="CAPITAL">CAPITAL</option>
+                    <option value="CUPRUM">CUPRUM</option>
+                    <option value="HABITAT" selected>HABITAT</option>
+                    <option value="MODELO">MODELO</option>
+                    <option value="PLANVITAL">PLANVITAL</option>
+                    <option value="PROVIDA">PROVIDA</option>
+                    <option value="UNO">UNO</option>
+                  </select>
+                  <select id="inv-select-fondo" class="form-select-hud" aria-label="Fondo de mi inversión">
+                    <option value="A">A</option>
+                    <option value="B" selected>B</option>
+                    <option value="C">C</option>
+                    <option value="D">D</option>
+                    <option value="E">E</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="inv-field">
+                <label for="input-inv-monto">Inversión (pesos):</label>
+                <div class="input-with-unit">
+                  <input type="number" step="1" min="0" id="input-inv-monto" placeholder="Ej: 15000000">
+                  <span class="unit-addon">CLP</span>
+                </div>
+              </div>
+
+              <div class="inv-field">
+                <label for="input-inv-cuotas">Cuotas fijas:</label>
+                <div class="input-with-unit">
+                  <input type="number" step="0.0001" min="0" id="input-inv-cuotas" placeholder="Ej: 185.50">
+                  <span class="unit-addon">Cuotas</span>
+                </div>
+              </div>
+
+              <div class="inv-field inv-btn-col">
+                <button type="submit" class="btn-hud-save" id="btn-save-inv">
+                  <i class="fa-solid fa-floppy-disk"></i> Guardar
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Banner de advertencia oficial estilo DGA -->
+      <div class="warning-banner" role="note">
+        <i class="fa-solid fa-circle-exclamation"></i>
+        <span>Los valores cuota y rentabilidades exhibidos son de carácter informativo basados en reportes oficiales de la Superintendencia de Pensiones. La rentabilidad pasada no garantiza rentabilidad futura.</span>
+      </div>
+    </section>
+
+    <!-- PANEL LATERAL HUD (LISTA DE AFPS, SIMULADOR PREDICTIVO Y VARIACIONES) -->
+    <aside class="sidebar-panel">
+      <div class="panel-tabs" role="tablist">
+        <button class="tab-btn active" type="button" role="tab" data-tab="tab-ranking">
+          <i class="fa-solid fa-ranking-star"></i> Ranking (<span id="count-afps">7</span>)
+        </button>
+        <button class="tab-btn" type="button" role="tab" data-tab="tab-predictor">
+          <i class="fa-solid fa-shield-halved"></i> Predictivo
+        </button>
+        <button class="tab-btn" type="button" role="tab" data-tab="tab-variaciones">
+          <i class="fa-solid fa-bell"></i> Variaciones
+        </button>
+      </div>
+
+      <!-- TAB 1: RANKING Y DETALLE POR AFP -->
+      <div id="tab-ranking" class="tab-content active" role="tabpanel">
+        <div class="tab-header">
+          <h3>Rendimiento y Cuotas</h3>
+          <span class="badge badge-highlight" id="badge-fecha-ranking">Al día</span>
+        </div>
+        <div class="afp-cards-list" id="afp-list-container">
+          <!-- Tarjetas individuales Obsidian de cada AFP -->
+        </div>
+      </div>
+
+      <!-- TAB 2: MONITOR PREDICTIVO Y SEÑAL DE RIESGO EN VIVO -->
+      <div id="tab-predictor" class="tab-content" role="tabpanel">
+        <div class="tab-header">
+          <h3>Monitor Predictivo (Nowcast)</h3>
+          <span class="badge badge-accent" id="predictor-badge-fondo">Fondo A</span>
+        </div>
+        <div class="predictor-sidebar-body" id="predictor-sidebar-body">
+          <!-- Resumen de señal de alerta + factores de mercado en vivo -->
+          <div class="signal-banner-box" id="sidebar-signal-box">
+            <div class="signal-top">
+              <span class="signal-label" id="sidebar-signal-label">Analizando mercados...</span>
+              <span class="signal-pct" id="sidebar-signal-pct">--%</span>
+            </div>
+            <p class="signal-desc" id="sidebar-signal-desc">Evaluando bolsas globales, dólar y renta fija.</p>
+          </div>
+
+          <div class="sidebar-sub-header">
+            <span>
+              <i class="fa-solid fa-globe"></i> Factores Externos en Vivo
+              <small id="market-sync-badge" style="color: var(--accent-green); font-weight: 600; margin-left: 4px;">● Auto 60s</small>
+            </span>
+            <button type="button" id="btn-refresh-market" class="btn-mini-icon" title="Sincronizar ahora">
+              <i class="fa-solid fa-rotate" id="market-sync-icon"></i>
+            </button>
+          </div>
+          <div style="font-size: 0.65rem; color: var(--text-muted); margin-top: -4px;" id="market-last-update">
+            Última actualización mercado: --
+          </div>
+          <div class="market-factors-mini-list" id="market-factors-mini-list">
+            <!-- Proxies de mercado en tiempo real -->
+          </div>
+
+          <div class="sidebar-sub-header" style="margin-top: 6px;">
+            <span><i class="fa-solid fa-gauge-high"></i> Indicadores Técnicos</span>
+          </div>
+          <div class="tech-metrics-grid" id="tech-metrics-grid">
+            <!-- RSI, SMA5 vs SMA20, VaR 95%, Drawdown -->
+          </div>
+
+          <button type="button" id="btn-launch-sim-from-tab" class="btn btn-primary" style="width: 100%; justify-content: center; margin-top: 8px;">
+            <i class="fa-solid fa-sliders"></i> Abrir Simulador de Escenarios
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB 3: ALERTAS DE VARIACIÓN DIARIA NOTABLES -->
+      <div id="tab-variaciones" class="tab-content" role="tabpanel">
+        <div class="tab-header">
+          <h3>Movimientos Relevantes</h3>
+          <span class="badge badge-info">Día / Mes</span>
+        </div>
+        <div class="variaciones-list" id="variaciones-list-container">
+          <!-- Lista de variaciones destacadas -->
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- MODAL DE DETALLE COMPLETO DE AFP (ESTILO OBSIDIAN HUD) -->
+  <div id="modal-afp" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-afp-nombre">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="afp-color-pill" id="modal-afp-color"></div>
+          <div>
+            <h3 id="modal-afp-nombre">AFP Habitat</h3>
+            <span class="modal-subtitle" id="modal-afp-fondo">Fondo A · Más Riesgoso</span>
+          </div>
+        </div>
+        <button class="btn-close-modal" id="btn-close-modal" type="button" title="Cerrar ventana">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="modal-metrics-grid">
+          <div class="modal-metric">
+            <span class="metric-label">Valor Cuota</span>
+            <span class="metric-value" id="modal-valor-cuota">--</span>
+          </div>
+          <div class="modal-metric">
+            <span class="metric-label">Rentabilidad Día</span>
+            <span class="metric-value" id="modal-rent-dia">--</span>
+          </div>
+          <div class="modal-metric">
+            <span class="metric-label">Rentabilidad Mes (MTD)</span>
+            <span class="metric-value" id="modal-rent-mes">--</span>
+          </div>
+          <div class="modal-metric">
+            <span class="metric-label">Rentabilidad Año (YTD)</span>
+            <span class="metric-value" id="modal-rent-anio">--</span>
+          </div>
+          <div class="modal-metric">
+            <span class="metric-label">Patrimonio Total</span>
+            <span class="metric-value" id="modal-patrimonio">--</span>
+          </div>
+          <div class="modal-metric">
+            <span class="metric-label">Participación de Mercado</span>
+            <span class="metric-value" id="modal-market-share">--</span>
+          </div>
+        </div>
+
+        <div class="modal-section-title">
+          <i class="fa-solid fa-chart-simple"></i> Desempeño Multifondos (A, B, C, D, E) de esta AFP
+        </div>
+        <div class="modal-multifondos-table-wrap">
+          <table class="modal-table">
+            <thead>
+              <tr>
+                <th>Fondo</th>
+                <th>Valor Cuota</th>
+                <th>Día</th>
+                <th>Mes</th>
+                <th>Patrimonio</th>
+              </tr>
+            </thead>
+            <tbody id="modal-multifondos-body">
+              <!-- Cargado dinámicamente -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL SIMULADOR PREDICTIVO DE RIESGO Y ESCENARIOS DE MERCADO -->
+  <div id="modal-simulador" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-sim-title">
+    <div class="modal-card modal-sim-wide">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="kpi-icon red" style="width: 32px; height: 32px; font-size: 0.9rem;">
+            <i class="fa-solid fa-radar"></i>
+          </div>
+          <div>
+            <h3 id="modal-sim-title">Simulador Predictivo & Monitor de Riesgo (Nowcasting)</h3>
+            <span class="modal-subtitle">Anticipa pérdidas o ganancias antes del cierre de la SP combinando variables externas de mercado</span>
+          </div>
+        </div>
+        <button class="btn-close-modal" id="btn-close-sim" type="button" title="Cerrar simulador">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Escenarios Predefinidos (Stress Testing) -->
+        <div class="sim-presets-bar">
+          <span class="sim-presets-label"><i class="fa-solid fa-bolt"></i> Escenarios Rápidos:</span>
+          <button type="button" class="pill sim-preset-btn active" data-preset="live">Mercado en Vivo</button>
+          <button type="button" class="pill sim-preset-btn" data-preset="crash">Caída Bolsas Globales (-3%)</button>
+          <button type="button" class="pill sim-preset-btn" data-preset="rates">Alza Tasas BC/Fed (+50 pb)</button>
+          <button type="button" class="pill sim-preset-btn" data-preset="dollar_drop">Fuerte Caída Dólar (-2.5%)</button>
+          <button type="button" class="pill sim-preset-btn" data-preset="rally">Rally Alcista (+2.5%)</button>
+          <button type="button" id="btn-sim-cambio-fondos" class="pill sim-cambio-btn" title="Simular cuántas cuotas y valor cuota tendrías si te cambias a cualquiera de los 5 fondos">
+            <i class="fa-solid fa-right-left"></i> Cambio de Fondos
+          </button>
+        </div>
+
+        <div class="sim-layout-grid">
+          <!-- Columna Izquierda: Sliders de Variables Externas y Capital -->
+          <div class="sim-controls-col">
+            <div class="sim-section-head">Variables Externas de Mercado</div>
+            
+            <div class="slider-control-group">
+              <div class="slider-label-row">
+                <label for="sim-rv-ext">RV Global (Canasta: 55% ACWI, 30% S&P500, 15% Dow Jones)</label>
+                <span class="slider-val-badge" id="val-rv-ext">0.0%</span>
+              </div>
+              <input type="range" id="sim-rv-ext" min="-5" max="5" step="0.1" value="0">
+            </div>
+
+            <div class="slider-control-group">
+              <div class="slider-label-row">
+                <label for="sim-rv-nac">Bolsa Local Chile (IPSA / ECH)</label>
+                <span class="slider-val-badge" id="val-rv-nac">0.0%</span>
+              </div>
+              <input type="range" id="sim-rv-nac" min="-5" max="5" step="0.1" value="0">
+            </div>
+
+            <div class="slider-control-group">
+              <div class="slider-label-row">
+                <label for="sim-usdclp">Tipo de Cambio (Dólar USD/CLP)</label>
+                <span class="slider-val-badge" id="val-usdclp">0.0%</span>
+              </div>
+              <input type="range" id="sim-usdclp" min="-4" max="4" step="0.1" value="0">
+            </div>
+
+            <div class="slider-control-group">
+              <div class="slider-label-row">
+                <label for="sim-tasa">Shock Tasas Renta Fija (Puntos Base pb)</label>
+                <span class="slider-val-badge" id="val-tasa">0 pb</span>
+              </div>
+              <input type="range" id="sim-tasa" min="-100" max="100" step="5" value="0">
+              <small class="slider-hint">Nota: Un alza de tasas (+) genera pérdida de valor en bonos (afecta más a D y E).</small>
+            </div>
+
+            <div class="sim-capital-box">
+              <label for="sim-capital-input"><i class="fa-solid fa-wallet"></i> Tu Saldo Simulado (CLP):</label>
+              <input type="number" id="sim-capital-input" value="10000000" step="500000" min="0" class="sim-num-input">
+            </div>
+          </div>
+
+          <!-- Columna Derecha: Semáforo de Impacto para los 5 Multifondos (A al E) -->
+          <div class="sim-results-col">
+            <div class="sim-section-head">
+              <span>Impacto Estimado por Multifondo (Ventana de Desfase)</span>
+              <span class="badge badge-info" id="sim-mode-badge">En Vivo</span>
+            </div>
+            <div class="sim-fondos-matrix" id="sim-fondos-matrix">
+              <!-- Tarjetas de A a E generadas dinámicamente -->
+            </div>
+
+            <div class="sim-recommendation-box" id="sim-recommendation-box">
+              <!-- Diagnóstico y sugerencia preventiva -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL REGISTRO HISTÓRICO DIARIO PERMANENTE (.XLSX EXPORT) -->
+  <div id="modal-historial" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-hist-title">
+    <div class="modal-card modal-sim-wide">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="kpi-icon cyan" style="width: 32px; height: 32px; font-size: 0.9rem;">
+            <i class="fa-solid fa-clock-rotate-left"></i>
+          </div>
+          <div>
+            <h3 id="modal-hist-title">Registro Histórico Diario Permanente</h3>
+            <span class="modal-subtitle" id="modal-hist-subtitle">Evolución diaria guardada en SQLite con exportación a Excel (.xlsx)</span>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button id="btn-export-xlsx" class="btn-excel-export" type="button" title="Descargar historial filtrado en Excel (.xlsx)">
+            <i class="fa-solid fa-file-excel"></i>
+            <span>Exportar .xlsx</span>
+          </button>
+          <button class="btn-close-modal" id="btn-close-historial" type="button" title="Cerrar historial">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="modal-body">
+        <!-- Barra de Segmentadores: Diario, 7d, 15d, 1m, 1 año + Fecha/AFP/Fondo -->
+        <div class="hist-controls-bar">
+          <div class="pill-filters" id="hist-period-pills" role="group" aria-label="Segmentadores de periodo">
+            <button type="button" class="pill" data-period="diario">Diario</button>
+            <button type="button" class="pill" data-period="7d">7d</button>
+            <button type="button" class="pill" data-period="15d">15d</button>
+            <button type="button" class="pill active" data-period="1m">1m</button>
+            <button type="button" class="pill" data-period="1y">1 año</button>
+            <button type="button" class="pill" data-period="all">Todos</button>
+          </div>
+
+          <div class="hist-filters-right">
+            <select id="hist-select-tipo" class="form-select-hud" aria-label="Tipo de inversión del historial" title="Seleccionar Obligatorio, APV o Cuenta 2">
+              <option value="obligatorio" selected>Fondo Obligatorio</option>
+              <option value="apv">APV</option>
+              <option value="cuenta2">Cuenta 2</option>
+            </select>
+            <select id="hist-select-anio" class="form-select-hud" aria-label="Año del historial" title="Filtrar por año">
+              <option value="all" selected>Año: Todos</option>
+              <option value="2026">2026</option>
+              <option value="2025">2025</option>
+              <option value="2024">2024</option>
+              <option value="2023">2023</option>
+              <option value="2022">2022</option>
+              <option value="2021">2021</option>
+              <option value="2020">2020</option>
+            </select>
+            <select id="hist-select-mes" class="form-select-hud" aria-label="Mes del historial" title="Filtrar por mes">
+              <option value="all" selected>Mes: Todos</option>
+              <option value="1">Enero</option>
+              <option value="2">Febrero</option>
+              <option value="3">Marzo</option>
+              <option value="4">Abril</option>
+              <option value="5">Mayo</option>
+              <option value="6">Junio</option>
+              <option value="7">Julio</option>
+              <option value="8">Agosto</option>
+              <option value="9">Septiembre</option>
+              <option value="10">Octubre</option>
+              <option value="11">Noviembre</option>
+              <option value="12">Diciembre</option>
+            </select>
+            <select id="hist-select-dia" class="form-select-hud" aria-label="Día del historial" title="Filtrar por día del mes">
+              <option value="all" selected>Día: Todos</option>
+            </select>
+            <select id="hist-select-fecha" class="form-select-hud hidden" aria-label="Fecha específica para modo diario" title="Seleccionar día específico"></select>
+            <select id="hist-select-afp" class="form-select-hud" aria-label="AFP del historial">
+              <option value="CAPITAL">AFP CAPITAL</option>
+              <option value="CUPRUM">AFP CUPRUM</option>
+              <option value="HABITAT">AFP HABITAT</option>
+              <option value="MODELO">AFP MODELO</option>
+              <option value="PLANVITAL">AFP PLANVITAL</option>
+              <option value="PROVIDA">AFP PROVIDA</option>
+              <option value="UNO">AFP UNO</option>
+            </select>
+            <select id="hist-select-fondo" class="form-select-hud" aria-label="Fondo del historial">
+              <option value="A">Fondo A</option>
+              <option value="B">Fondo B</option>
+              <option value="C">Fondo C</option>
+              <option value="D">Fondo D</option>
+              <option value="E">Fondo E</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- KPIs Resumen del Periodo -->
+        <div class="hist-kpi-strip">
+          <div class="inv-metric-box">
+            <span class="inv-m-label">Días Registrados</span>
+            <strong class="inv-m-val" id="hist-kpi-dias">--</strong>
+          </div>
+          <div class="inv-metric-box">
+            <span class="inv-m-label">Variación Periodo</span>
+            <strong class="inv-m-val" id="hist-kpi-var">--</strong>
+          </div>
+          <div class="inv-metric-box inv-metric-highlight">
+            <span class="inv-m-label">Rentabilidad Periodo (CLP)</span>
+            <strong class="inv-m-val" id="hist-kpi-rent-clp">--</strong>
+          </div>
+          <div class="inv-metric-box inv-metric-saldo">
+            <span class="inv-m-label">Saldo al Cierre</span>
+            <strong class="inv-m-val" id="hist-kpi-saldo">--</strong>
+          </div>
+        </div>
+
+        <!-- Tabla Histórica Scrolleable con Encabezado Fijo -->
+        <div class="hist-table-wrap">
+          <table class="modal-table hist-table">
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th class="text-right">Valor Cuota</th>
+                <th class="text-right">Var. Día</th>
+                <th class="text-right">Cuotas</th>
+                <th class="text-right">Saldo (CLP)</th>
+                <th class="text-right">Rent. Día (CLP)</th>
+                <th class="text-right">Ganancia Acum.</th>
+                <th class="text-center">Estado</th>
+              </tr>
+            </thead>
+            <tbody id="hist-table-body">
+              <!-- Renderizado dinámicamente -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICACIÓN -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- SCRIPT CLIENTE HUD -->
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

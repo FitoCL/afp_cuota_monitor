@@ -1,0 +1,375 @@
+import io
+from fastapi import APIRouter, Query, HTTPException, BackgroundTasks
+from fastapi.responses import StreamingResponse
+from typing import Optional, Dict, Any, List
+from datetime import datetime
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.utils import get_column_letter
+
+from src.repository import (
+    get_resumen_actual,
+    get_serie_historica,
+    get_comparativa_multifondos,
+    get_ultima_fecha_disponible,
+    get_fechas_disponibles,
+    upsert_cuotas,
+    get_mi_inversion,
+    save_mi_inversion,
+    get_seguimiento_inversion,
+    get_historial_diario,
+    sincronizar_historial_inversion,
+    get_registro_predicciones
+)
+from src.models import MiInversionConfig
+from src.scraper import (
+    extraer_dia_fondo,
+    extraer_todos_los_fondos_dia,
+    extraer_historico_csv,
+    FONDOS
+)
+from src.scheduler import scheduler, CHILE_TZ
+from src.predictor import (
+    get_factores_mercado_en_vivo,
+    estimar_nowcast_fondo,
+    CARTERAS_MULTIFONDOS
+)
+
+router = APIRouter(prefix="/api", tags=["AFP Monitor API"])
+
+@router.get("/status")
+def status_info() -> Dict[str, Any]:
+    ultima_fecha = get_ultima_fecha_disponible()
+    ahora_cl = datetime.now(CHILE_TZ)
+    return {
+        "status": "online",
+        "ultima_fecha_disponible": ultima_fecha,
+        "fondos_disponibles": FONDOS,
+        "hora_chile": ahora_cl.strftime("%Y-%m-%d %H:%M:%S %Z"),
+        "scheduler": {
+            "activo": scheduler._running,
+            "en_ventana_sync": scheduler.esta_en_ventana(ahora_cl),
+            "ventana_configurada": "Lunes a Viernes entre 15:30 y 18:30 (Chile)",
+            "ultimo_sync": scheduler.last_sync.strftime("%Y-%m-%d %H:%M:%S") if scheduler.last_sync else None,
+            "ultimo_estado": scheduler.last_status,
+            "mercado_en_vivo": {
+                "intervalo_segundos": 60,
+                "ultimo_sync": scheduler.last_market_sync.strftime("%H:%M:%S") if scheduler.last_market_sync else None,
+                "estado": scheduler.last_market_status
+            }
+        },
+        "timestamp": datetime.now().isoformat()
+    }
+
+@router.get("/fechas")
+def fechas_filtros() -> Dict[str, Any]:
+    return get_fechas_disponibles()
+
+@router.get("/resumen/{fondo}")
+def resumen_fondo(
+    fondo: str,
+    fecha: Optional[str] = Query(default=None, description="Fecha YYYY-MM-DD específica")
+) -> Dict[str, Any]:
+    fondo_upper = fondo.upper()
+    if fondo_upper not in FONDOS:
+        raise HTTPException(status_code=400, detail=f"Fondo inválido: {fondo}. Debe ser A, B, C, D o E")
+    return get_resumen_actual(fondo_upper, fecha=fecha)
+
+@router.get("/historico/{fondo}")
+def historico_fondo(
+    fondo: str,
+    dias: int = Query(default=60, ge=7, le=365, description="Número de días a consultar"),
+    anio: Optional[int] = Query(default=None, description="Año específico"),
+    mes: Optional[int] = Query(default=None, description="Mes específico (1-12)"),
+    fecha_fin: Optional[str] = Query(default=None, description="Fecha límite superior YYYY-MM-DD")
+) -> Dict[str, Any]:
+    fondo_upper = fondo.upper()
+    if fondo_upper not in FONDOS:
+        raise HTTPException(status_code=400, detail=f"Fondo inválido: {fondo}. Debe ser A, B, C, D o E")
+    return get_serie_historica(fondo_upper, dias=dias, anio=anio, mes=mes, fecha_fin=fecha_fin)
+
+@router.get("/afp/{afp}")
+def comparativa_afp(afp: str) -> Dict[str, Any]:
+    afp_upper = afp.upper()
+    data = get_comparativa_multifondos(afp_upper)
+    if not data["fondos"]:
+        raise HTTPException(status_code=404, detail=f"No se encontraron datos para AFP {afp}")
+    return data
+
+def task_sync_diario():
+    registros = extraer_todos_los_fondos_dia()
+    if registros:
+        upsert_cuotas(registros)
+        sincronizar_historial_inversion()
+
+@router.post("/sync/hoy")
+def sincronizar_hoy(background_tasks: BackgroundTasks) -> Dict[str, str]:
+    """Dispara en background la actualización de todos los fondos del día."""
+    background_tasks.add_task(task_sync_diario)
+    return {"message": "Sincronización del día lanzada en segundo plano"}
+
+@router.post("/sync/backfill/{anio}")
+def backfill_anio(anio: int, background_tasks: BackgroundTasks) -> Dict[str, str]:
+    """Carga masiva por CSV de todos los fondos para un año."""
+    def task_backfill():
+        for f in FONDOS:
+            try:
+                data = extraer_historico_csv(f, anio, anio)
+                upsert_cuotas(data)
+            except Exception as e:
+                print(f"Error backfill fondo {f}: {e}")
+
+    background_tasks.add_task(task_backfill)
+    return {"message": f"Backfill para el año {anio} en proceso"}
+
+
+@router.get("/mercado/factores")
+def obtener_factores_mercado(refresh: bool = Query(default=False)) -> Dict[str, Any]:
+    """Obtiene los valores e indicadores externos de mercado en vivo (ACWI, S&P500, ECH, USD/CLP, TLT)."""
+    return get_factores_mercado_en_vivo(force_refresh=refresh)
+
+
+@router.get("/simulador/nowcast/{fondo}")
+def simulador_nowcast(
+    fondo: str,
+    shock_rv_ext: Optional[float] = Query(default=None, description="Shock % en Renta Variable Extranjera"),
+    shock_rv_nac: Optional[float] = Query(default=None, description="Shock % en Renta Variable Nacional"),
+    shock_usdclp: Optional[float] = Query(default=None, description="Shock % en Dólar USD/CLP"),
+    shock_tasa_pb: Optional[float] = Query(default=None, description="Shock en puntos base (pb) de tasa de interés")
+) -> Dict[str, Any]:
+    """Calcula el Nowcast / Simulación de pérdida o ganancia esperada para un multifondo."""
+    fondo_upper = fondo.upper()
+    if fondo_upper not in FONDOS:
+        raise HTTPException(status_code=400, detail=f"Fondo inválido: {fondo}. Debe ser A, B, C, D o E")
+    factores = get_factores_mercado_en_vivo()
+    return estimar_nowcast_fondo(
+        fondo=fondo_upper,
+        factores=factores,
+        shock_rv_ext=shock_rv_ext,
+        shock_rv_nac=shock_rv_nac,
+        shock_usdclp=shock_usdclp,
+        shock_tasa_pb=shock_tasa_pb
+    )
+
+
+@router.get("/simulador/todos")
+def simulador_todos_los_fondos(
+    shock_rv_ext: Optional[float] = Query(default=None),
+    shock_rv_nac: Optional[float] = Query(default=None),
+    shock_usdclp: Optional[float] = Query(default=None),
+    shock_tasa_pb: Optional[float] = Query(default=None)
+) -> Dict[str, Any]:
+    """Devuelve el semáforo de alerta temprana y estimación de retorno para los 5 multifondos (A-E)."""
+    factores = get_factores_mercado_en_vivo()
+    resultados = {}
+    for f in FONDOS:
+        resultados[f] = estimar_nowcast_fondo(
+            fondo=f,
+            factores=factores,
+            shock_rv_ext=shock_rv_ext,
+            shock_rv_nac=shock_rv_nac,
+            shock_usdclp=shock_usdclp,
+            shock_tasa_pb=shock_tasa_pb
+        )
+    return {
+        "factores_mercado": factores,
+        "multifondos": resultados
+    }
+
+
+@router.get("/simulador/registro")
+def obtener_registro_predicciones(
+    fondo: Optional[str] = Query(default=None, description="Filtrar por fondo (A-E)"),
+    limite: int = Query(default=30, ge=1, le=365)
+) -> Dict[str, Any]:
+    """Devuelve el registro histórico de predicciones Nowcast guardadas en SQLite."""
+    if fondo and fondo.upper() not in FONDOS:
+        raise HTTPException(status_code=400, detail=f"Fondo inválido: {fondo}. Debe ser A, B, C, D o E")
+    registros = get_registro_predicciones(fondo=fondo, limite=limite)
+    return {"fondo": fondo.upper() if fondo else "TODOS", "total": len(registros), "registros": registros}
+
+
+def _calcular_inversion_con_nowcast(tipo: str = "obligatorio") -> Dict[str, Any]:
+    config = get_mi_inversion(tipo=tipo)
+    nowcast_pct = None
+    if config and config.get("fondo") in FONDOS:
+        try:
+            factores = get_factores_mercado_en_vivo()
+            nc = estimar_nowcast_fondo(config["fondo"], factores)
+            nowcast_pct = nc.get("nowcast", {}).get("retorno_estimado_pct")
+        except Exception:
+            nowcast_pct = None
+    return get_seguimiento_inversion(nowcast_pct=nowcast_pct, tipo=tipo)
+
+
+@router.get("/inversion")
+def obtener_mi_inversion(
+    tipo: str = Query(default="obligatorio", description="obligatorio o apv")
+) -> Dict[str, Any]:
+    """Obtiene la configuración permanente de inversión y el seguimiento diario en pesos."""
+    return _calcular_inversion_con_nowcast(tipo=tipo)
+
+
+@router.put("/inversion")
+def guardar_mi_inversion(payload: MiInversionConfig) -> Dict[str, Any]:
+    """Guarda permanentemente en SQLite la inversión en pesos y cuotas fijas del usuario."""
+    fondo_upper = payload.fondo.upper()
+    if fondo_upper not in FONDOS:
+        raise HTTPException(status_code=400, detail=f"Fondo inválido: {payload.fondo}. Debe ser A, B, C, D o E")
+    save_mi_inversion(
+        afp=payload.afp.upper(),
+        fondo=fondo_upper,
+        monto_clp=payload.monto_clp,
+        cuotas_fijas=payload.cuotas_fijas,
+        tipo=payload.tipo
+    )
+    return _calcular_inversion_con_nowcast(tipo=payload.tipo)
+
+
+@router.get("/historial")
+def historial_diario(
+    periodo: str = Query(default="1m", description="Segmentador: diario, 7d, 15d, 1m, 1y"),
+    fecha: Optional[str] = Query(default=None, description="Fecha específica YYYY-MM-DD para modo diario"),
+    afp: Optional[str] = Query(default=None, description="AFP opcional"),
+    fondo: Optional[str] = Query(default=None, description="Fondo opcional (A-E)"),
+    anio: Optional[int] = Query(default=None, description="Año específico"),
+    mes: Optional[int] = Query(default=None, description="Mes específico (1-12)"),
+    dia: Optional[int] = Query(default=None, description="Día específico (1-31)"),
+    tipo: str = Query(default="obligatorio", description="obligatorio o apv")
+) -> Dict[str, Any]:
+    """Devuelve el registro histórico diario permanente con segmentadores."""
+    if fondo and fondo.upper() not in FONDOS:
+        raise HTTPException(status_code=400, detail=f"Fondo inválido: {fondo}. Debe ser A, B, C, D o E")
+    return get_historial_diario(periodo=periodo, fecha=fecha, afp=afp, fondo=fondo, anio=anio, mes=mes, dia=dia, tipo=tipo)
+
+
+@router.get("/historial/export")
+def exportar_historial_xlsx(
+    periodo: str = Query(default="1m", description="Segmentador: diario, 7d, 15d, 1m, 1y"),
+    fecha: Optional[str] = Query(default=None, description="Fecha específica YYYY-MM-DD"),
+    afp: Optional[str] = Query(default=None, description="AFP opcional"),
+    fondo: Optional[str] = Query(default=None, description="Fondo opcional (A-E)"),
+    anio: Optional[int] = Query(default=None, description="Año específico"),
+    mes: Optional[int] = Query(default=None, description="Mes específico (1-12)"),
+    dia: Optional[int] = Query(default=None, description="Día específico (1-31)"),
+    tipo: str = Query(default="obligatorio", description="obligatorio o apv")
+):
+    """Exporta el registro histórico diario en formato Excel (.xlsx)."""
+    if fondo and fondo.upper() not in FONDOS:
+        raise HTTPException(status_code=400, detail=f"Fondo inválido: {fondo}. Debe ser A, B, C, D o E")
+
+    data = get_historial_diario(periodo=periodo, fecha=fecha, afp=afp, fondo=fondo, anio=anio, mes=mes, dia=dia, tipo=tipo)
+    registros = data["registros"]
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Historial Diario"
+
+    # Título y metadata
+    tipo_labels = {"obligatorio": "Fondo Obligatorio", "apv": "APV", "cuenta2": "Cuenta 2"}
+    tipo_label = tipo_labels.get(data.get("tipo"), "Fondo Obligatorio")
+    ws.merge_cells("A1:J1")
+    titulo_cell = ws["A1"]
+    titulo_cell.value = f"AFP Monitor Chile - Historial Diario [{tipo_label}] ({data['afp']} · Fondo {data['fondo']} · Periodo: {data['periodo'].upper()})"
+    titulo_cell.font = Font(name="Calibri", size=13, bold=True, color="FFFFFF")
+    titulo_cell.fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+    titulo_cell.alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[1].height = 26
+
+    def _fmt_fecha_cl(iso_str: Optional[str]) -> str:
+        if not iso_str or "-" not in iso_str:
+            return iso_str or "-"
+        parts = iso_str.split("-")
+        return f"{parts[2]}-{parts[1]}-{parts[0]}" if len(parts) == 3 else iso_str
+
+    ws.merge_cells("A2:J2")
+    sub_cell = ws["A2"]
+    resumen = data["resumen_periodo"]
+    sub_cell.value = (
+        f"Generado: {datetime.now(CHILE_TZ).strftime('%d-%m-%Y %H:%M %Z')} | "
+        f"Registros: {resumen['total_registros']} | "
+        f"Rango: {_fmt_fecha_cl(resumen['fecha_inicio'])} a {_fmt_fecha_cl(resumen['fecha_fin'])}"
+    )
+    sub_cell.font = Font(name="Calibri", size=10, italic=True, color="334155")
+    ws.row_dimensions[2].height = 18
+
+    headers = [
+        "Fecha",
+        "AFP",
+        "Fondo",
+        "Valor Cuota (CLP)",
+        "Var. Día (%)",
+        "Cuotas Fijas",
+        "Saldo (CLP)",
+        "Rentab. Día (CLP)",
+        "Ganancia Acum. (CLP)",
+        "Estado"
+    ]
+
+    header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    thin_border = Border(
+        left=Side(style="thin", color="CBD5E1"),
+        right=Side(style="thin", color="CBD5E1"),
+        top=Side(style="thin", color="CBD5E1"),
+        bottom=Side(style="thin", color="CBD5E1"),
+    )
+
+    header_row = 4
+    ws.row_dimensions[header_row].height = 22
+    for col_idx, h in enumerate(headers, start=1):
+        cell = ws.cell(row=header_row, column=col_idx, value=h)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = thin_border
+
+    for idx, reg in enumerate(registros, start=header_row + 1):
+        estado = "Provisorio" if reg["es_provisorio"] == 1 else "Confirmado"
+        var_decimal = (reg["variacion_dia_pct"] / 100.0) if reg["variacion_dia_pct"] is not None else None
+        row_vals = [
+            _fmt_fecha_cl(reg["fecha"]),
+            reg["afp"],
+            reg["fondo"],
+            reg["valor_cuota"],
+            var_decimal,
+            reg["cuotas_fijas"],
+            reg["saldo_clp"],
+            reg["rentabilidad_dia_clp"],
+            reg["ganancia_acumulada_clp"],
+            estado,
+        ]
+        for col_idx, val in enumerate(row_vals, start=1):
+            c = ws.cell(row=idx, column=col_idx, value=val)
+            c.border = thin_border
+            c.font = Font(name="Calibri", size=10)
+            if col_idx in (1, 2, 3, 10):
+                c.alignment = Alignment(horizontal="center")
+            elif col_idx == 4:
+                c.number_format = "$#,##0.00"
+            elif col_idx == 5:
+                c.number_format = "+0.00%;-0.00%;0.00%"
+            elif col_idx == 6:
+                c.number_format = "#,##0.0000"
+            elif col_idx in (7, 8, 9):
+                c.number_format = "$#,##0;-$#,##0;$0"
+
+    col_widths = [13, 12, 8, 18, 13, 14, 18, 18, 21, 13]
+    for col_idx, width in enumerate(col_widths, start=1):
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+    ws.freeze_panes = f"A{header_row + 1}"
+
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+
+    filename = f"historial_{data.get('tipo', 'obligatorio')}_{data['afp']}_fondo_{data['fondo']}_{data['periodo']}.xlsx"
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store, no-cache, must-revalidate"
+        }
+    )
