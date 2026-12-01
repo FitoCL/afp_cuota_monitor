@@ -1,0 +1,52 @@
+@echo off
+chcp 65001 >nul
+setlocal
+cd /d "%~dp0"
+
+echo ============================================================
+echo   AFP Monitor Chile - Despliegue Automatico (Windows)
+echo ============================================================
+echo.
+
+REM 1. Crear entorno virtual (.venv) si no existe
+if not exist ".venv\Scripts\python.exe" (
+    echo [1/4] Creando entorno virtual .venv...
+    python -m venv .venv
+    if errorlevel 1 (
+        echo [ERROR] No se pudo crear .venv. Verifica que Python 3 este instalado y en el PATH.
+        pause
+        exit /b 1
+    )
+    echo [2/4] Instalando dependencias desde requirements.txt...
+    ".venv\Scripts\python.exe" -m pip install --upgrade pip >nul 2>&1
+    ".venv\Scripts\python.exe" -m pip install -r requirements.txt
+    if errorlevel 1 (
+        echo [ERROR] Fallo la instalacion de dependencias.
+        pause
+        exit /b 1
+    )
+) else (
+    echo [1/4] Entorno virtual .venv detectado.
+    echo [2/4] Verificando dependencias...
+    ".venv\Scripts\python.exe" -m pip install -q -r requirements.txt
+)
+
+REM 2. Inicializar BD y verificar si requiere carga historica 2020-2026
+echo [3/4] Verificando base de datos local...
+".venv\Scripts\python.exe" -c "import sqlite3; from src.database import init_db, DB_PATH; init_db(); conn = sqlite3.connect(DB_PATH); count = conn.execute('SELECT COUNT(*) FROM valores_cuota').fetchone()[0]; conn.close(); exit(0 if count > 0 else 2)"
+if errorlevel 2 (
+    echo       Base de datos vacia. Descargando historico 2020-2026 ^(Fondos A-E^)...
+    ".venv\Scripts\python.exe" -c "from src.database import init_db; from src.scraper import extraer_historico_csv, extraer_todos_los_fondos_dia; from src.repository import upsert_cuotas; init_db(); [upsert_cuotas(extraer_historico_csv(f, 2020, 2026)) for f in ['A','B','C','D','E']]; reg = extraer_todos_los_fondos_dia(); upsert_cuotas(reg) if reg else None; print('      Historico 2020-2026 cargado correctamente.')"
+) else (
+    echo       Base de datos con datos historicos. Sincronizando ultimo dia publicado...
+    ".venv\Scripts\python.exe" -c "from src.scraper import extraer_todos_los_fondos_dia; from src.repository import upsert_cuotas; reg = extraer_todos_los_fondos_dia(); upsert_cuotas(reg) if reg else None; print(f'      Registros sincronizados: {len(reg) if reg else 0}')"
+)
+
+REM 3. Abrir navegador y levantar servidor FastAPI + Uvicorn
+echo [4/4] Iniciando servidor en http://127.0.0.1:8000 ...
+echo       (Deja esta ventana abierta mientras uses la aplicacion)
+echo.
+start "" cmd /c "timeout /t 2 /nobreak >nul && start http://127.0.0.1:8000"
+".venv\Scripts\uvicorn.exe" src.api.main:app --host 127.0.0.1 --port 8000
+
+pause

@@ -49,7 +49,15 @@ afp_monitor/
 
 ## 🚀 Puesta en Marcha Local
 
-### 1. Crear entorno e instalar dependencias
+### ⚡ Inicio Rápido en Windows (1 clic)
+Haz doble clic en [iniciar_afp_monitor.bat](iniciar_afp_monitor.bat) (o ejecútalo desde CMD/PowerShell):
+- Crea `.venv` e instala `requirements.txt` automáticamente si es la primera vez (sin depender de `ExecutionPolicy` de PowerShell).
+- Si la base de datos está vacía, descarga automáticamente el histórico **2020–2026**; si ya tiene datos, sincroniza el último día publicado.
+- Levanta `uvicorn` en `http://127.0.0.1:8000` y abre el navegador.
+
+---
+
+### 1. Crear entorno e instalar dependencias (Manual)
 
 **¿Para qué sirve el entorno virtual (`.venv`)?**
 - **Evita conflictos:** Aísla las librerías de este proyecto para que no choquen con las de otros proyectos Python en el mismo equipo.
