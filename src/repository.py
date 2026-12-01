@@ -81,12 +81,21 @@ def get_resumen_actual(fondo: str = "A", fecha: Optional[str] = None, db_path=No
             ORDER BY valor_cuota DESC;
         """, (fondo, fecha_max)).fetchall()
 
-        # Obtener la fecha del día hábil anterior
+        # Obtener la fecha del día hábil anterior con variación real (saltando fines de semana / valores repetidos)
         row_prev = conn.execute("""
-            SELECT MAX(fecha) as prev_fecha
-            FROM valores_cuota
-            WHERE fondo = ? AND fecha < ?;
-        """, (fondo, fecha_max)).fetchone()
+            SELECT v2.fecha as prev_fecha
+            FROM valores_cuota v2
+            JOIN valores_cuota v1 ON v1.fondo = v2.fondo AND v1.afp = v2.afp AND v1.fecha = ?
+            WHERE v2.fondo = ? AND v2.fecha < ? AND ABS(v2.valor_cuota - v1.valor_cuota) > 0.0001
+            ORDER BY v2.fecha DESC
+            LIMIT 1;
+        """, (fecha_max, fondo, fecha_max)).fetchone()
+        if not row_prev:
+            row_prev = conn.execute("""
+                SELECT MAX(fecha) as prev_fecha
+                FROM valores_cuota
+                WHERE fondo = ? AND fecha < ?;
+            """, (fondo, fecha_max)).fetchone()
         fecha_prev = row_prev["prev_fecha"] if row_prev else None
 
         # Obtener fecha de inicio de mes (último día del mes anterior)
@@ -345,7 +354,7 @@ def get_seguimiento_inversion(
             FROM valores_cuota
             WHERE afp = ? AND fondo = ?
             ORDER BY fecha DESC
-            LIMIT 2;
+            LIMIT 10;
         """, (afp, fondo)).fetchall()
 
     if not rows:
@@ -356,8 +365,9 @@ def get_seguimiento_inversion(
     fecha_actual = actual["fecha"]
     es_provisorio = actual["es_provisorio"]
 
-    vc_anterior = rows[1]["valor_cuota"] if len(rows) > 1 else None
-    fecha_anterior = rows[1]["fecha"] if len(rows) > 1 else None
+    prev_row = next((r for r in rows[1:] if abs(r["valor_cuota"] - vc_actual) > 0.0001), rows[1] if len(rows) > 1 else None)
+    vc_anterior = prev_row["valor_cuota"] if prev_row else None
+    fecha_anterior = prev_row["fecha"] if prev_row else None
 
     # Si no ingresó cuotas fijas pero sí monto en pesos, derivamos cuotas equivalentes al último cierre
     cuotas_efectivas = cuotas if (cuotas and cuotas > 0) else (
@@ -427,10 +437,11 @@ def sincronizar_historial_inversion(tipo: Optional[str] = None, db_path=None) ->
 
         kwargs = {"db_path": db_path} if db_path else {}
         with get_db_connection(**kwargs) as conn:
+            conn.execute("DELETE FROM historial_inversion WHERE tipo = ? AND strftime('%w', fecha) IN ('0', '6');", (t,))
             rows = conn.execute("""
                 SELECT fecha, valor_cuota, es_provisorio
                 FROM valores_cuota
-                WHERE afp = ? AND fondo = ?
+                WHERE afp = ? AND fondo = ? AND strftime('%w', fecha) NOT IN ('0', '6')
                 ORDER BY fecha ASC;
             """, (afp, fondo)).fetchall()
 
@@ -579,7 +590,7 @@ def get_historial_diario(
             all_rows = conn.execute("""
                 SELECT fecha, afp, fondo, valor_cuota, es_provisorio
                 FROM valores_cuota
-                WHERE afp = ? AND fondo = ?
+                WHERE afp = ? AND fondo = ? AND strftime('%w', fecha) NOT IN ('0', '6')
                 ORDER BY fecha ASC;
             """, (target_afp, target_fondo)).fetchall()
 
