@@ -51,12 +51,35 @@ afp_monitor/
 
 ### 1. Crear entorno e instalar dependencias
 
+**¿Para qué sirve el entorno virtual (`.venv`)?**
+- **Evita conflictos:** Aísla las librerías de este proyecto para que no choquen con las de otros proyectos Python en el mismo equipo.
+- **Mantiene el orden:** Todo lo que instalas con `pip install -r requirements.txt` queda guardado solo dentro de `.venv` sin ensuciar el Python global.
+- **Fácil de limpiar o replicar:** Si borras la carpeta `.venv` no queda rastro en el sistema, y en otro PC creas un `.venv` nuevo y queda exactamente igual.
+
 **Windows (PowerShell):**
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
+
+> **Nota sobre PowerShell en Windows:** Si al activar el entorno aparece el error *"la ejecución de scripts está deshabilitada en este sistema"* (`PSSecurityException`), es solo la política de seguridad por defecto de PowerShell. Puedes resolverlo con cualquiera de estas 3 opciones:
+>
+> - **Opción 1 — Solo para esta ventana (recomendada y rápida):**
+>   ```powershell
+>   Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope Process
+>   .\.venv\Scripts\Activate.ps1
+>   ```
+> - **Opción 2 — Permitir scripts locales de forma permanente para tu usuario:**
+>   ```powershell
+>   Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+>   .\.venv\Scripts\Activate.ps1
+>   ```
+> - **Opción 3 — Sin activar el entorno (llamando directo al `.venv`):**
+>   ```powershell
+>   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+>   .\.venv\Scripts\uvicorn.exe src.api.main:app --host 127.0.0.1 --port 8000
+>   ```
 
 **Linux / macOS:**
 ```bash
