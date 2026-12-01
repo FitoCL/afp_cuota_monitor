@@ -4,6 +4,8 @@ Web app ligera y automatizada para monitorear en tiempo real los valores cuota, 
 
 Datos extraídos directamente de la [Superintendencia de Pensiones](https://www.spensiones.cl/apps/valoresCuotaFondo/vcfAFP.php).
 
+![AFP Monitor Chile — Vista Principal](static/img/dashboard-preview.png)
+
 ---
 
 ## 🏗️ Arquitectura y Tecnologías
