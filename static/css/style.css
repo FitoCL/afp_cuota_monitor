@@ -720,12 +720,18 @@ html, body {
   flex-shrink: 0;
 }
 
+.telemetry-bottom-grid > * {
+  min-width: 0;
+}
+
 /* PANEL MI INVERSION DIARIA (ESTILO DGA UMBRALES) */
 .investment-hud-card {
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
   gap: 8px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .inv-live-metrics {
@@ -811,9 +817,13 @@ html, body {
 
 .inv-inputs-grid {
   display: grid;
-  grid-template-columns: 138px 1fr 1fr auto;
+  grid-template-columns: 138px minmax(0, 1fr) minmax(0, 1fr) auto;
   gap: 8px;
   align-items: end;
+}
+
+.inv-field {
+  min-width: 0;
 }
 
 .inv-field label {
@@ -1010,17 +1020,18 @@ html, body {
 
 .tab-btn {
   flex: 1;
-  padding: 9px 8px;
+  padding: 9px 6px;
   background: none;
   border: none;
   color: var(--text-secondary);
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 600;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
+  white-space: nowrap;
   border-bottom: 2px solid transparent;
   transition: all 0.2s;
 }
@@ -1073,6 +1084,7 @@ html, body {
   border: 1px solid var(--border-color);
   border-radius: 8px;
   padding: 10px 12px;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 0.2s ease;
   position: relative;
@@ -1672,12 +1684,28 @@ html, body {
 }
 
 /* RESPONSIVE BREAKPOINTS */
-@media (max-width: 1200px) {
+@media (max-width: 1480px), (max-height: 850px) {
+  html, body {
+    height: auto;
+    min-height: 100dvh;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .dashboard-layout {
+    grid-template-columns: minmax(0, 1fr) 330px;
+    overflow: visible;
+    height: auto;
+  }
+  .main-telemetry-container {
+    height: auto;
+    overflow-y: visible;
+  }
+  .sidebar-panel {
+    height: auto;
+    max-height: 920px;
+  }
   .kpi-banner {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .telemetry-split-grid {
-    grid-template-columns: 1fr;
   }
   .telemetry-bottom-grid {
     grid-template-columns: 1fr 1fr;
@@ -1686,10 +1714,26 @@ html, body {
     grid-column: 1 / -1;
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 1150px) {
   .dashboard-layout {
     grid-template-columns: 1fr;
     overflow-y: auto;
+  }
+  .main-telemetry-container {
+    height: auto;
+    overflow-y: visible;
+  }
+  .telemetry-split-grid {
+    grid-template-columns: 1fr;
+  }
+  .sim-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 900px) {
+  .topbar {
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .telemetry-bottom-grid {
     grid-template-columns: 1fr;
@@ -1702,6 +1746,10 @@ html, body {
   }
   .kpi-banner {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sim-fund-row {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
   }
 }
 
