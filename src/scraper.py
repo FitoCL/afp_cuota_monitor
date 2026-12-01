@@ -154,9 +154,19 @@ def extraer_historico_csv(fondo: str, anio_ini: int, anio_fin: int, fecconf: Opt
     """
     Descarga la serie histórica completa delimitada por ';' desde vcfAFPxls.php.
     """
+    fecconf_confirmada, fecha_reciente = get_fecha_confirmada_disponible(fondo)
+    fecconf_iso = (
+        f"{fecconf_confirmada[:4]}-{fecconf_confirmada[4:6]}-{fecconf_confirmada[6:8]}"
+        if fecconf_confirmada and len(fecconf_confirmada) == 8
+        else None
+    )
+
     if fecconf is None:
-        fecconf, _ = get_fecha_confirmada_disponible(fondo)
-        if not fecconf:
+        if fecha_reciente:
+            fecconf = fecha_reciente.replace("-", "")
+        elif fecconf_confirmada:
+            fecconf = fecconf_confirmada
+        else:
             fecconf = f"{anio_fin}1231"
 
     params = {
@@ -219,13 +229,14 @@ def extraer_historico_csv(fondo: str, anio_ini: int, anio_fin: int, fecconf: Opt
                     try:
                         vc = parse_num_cl(vc_str)
                         pat = parse_int_cl(pat_str)
+                        es_prov = 1 if (fecconf_iso and fecha_raw > fecconf_iso) else 0
                         registros.append(CuotaRegistro(
                             fecha=fecha_raw,
                             fondo=fondo,
                             afp=afp,
                             valor_cuota=vc,
                             patrimonio=pat,
-                            es_provisorio=0 # En el CSV oficial confirmado
+                            es_provisorio=es_prov
                         ))
                     except ValueError:
                         continue
