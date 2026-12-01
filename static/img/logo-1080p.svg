@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" fill="none">
+  <defs>
+    <linearGradient id="hudShieldGrad1080" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="55%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="hudFillGrad1080" x1="12" y1="10" x2="52" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#060a10" stop-opacity="0.96"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Logo centrado en lienzo 1080p (1920x1080) con fondo transparente -->
+  <g transform="translate(504, 84) scale(14.25)">
+    <!-- Hexágono / Escudo HUD -->
+    <path d="M32 4L56 16.5V34C56 47.2 45.6 56.5 32 60C18.4 56.5 8 47.2 8 34V16.5L32 4Z"
+          fill="url(#hudFillGrad1080)" stroke="url(#hudShieldGrad1080)" stroke-width="2.5" stroke-linejoin="round"/>
+
+    <!-- Grilla sutil interna -->
+    <path d="M16 39H48M16 29H48" stroke="#38bdf8" stroke-opacity="0.18" stroke-width="1"/>
+
+    <!-- Barras de multifondos -->
+    <rect x="18" y="36" width="4.5" height="10" rx="1.5" fill="#38bdf8" fill-opacity="0.55"/>
+    <rect x="25.5" y="31" width="4.5" height="15" rx="1.5" fill="#06b6d4" fill-opacity="0.75"/>
+    <rect x="33" y="26" width="4.5" height="20" rx="1.5" fill="#10b981" fill-opacity="0.9"/>
+    <rect x="40.5" y="20" width="4.5" height="26" rx="1.5" fill="#34d399"/>
+
+    <!-- Línea de tendencia alcista -->
+    <path d="M17 34L25 27L32 30L44 17" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="44" cy="17" r="3.2" fill="#10b981" stroke="#f8fafc" stroke-width="1.5"/>
+  </g>
+</svg>
