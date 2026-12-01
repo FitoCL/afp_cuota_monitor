@@ -89,9 +89,15 @@ pip install -r requirements.txt
 ```
 
 ### 2. Inicializar y sincronizar datos
-Para sincronizar el año actual de todos los multifondos (A, B, C, D, E):
-- **Windows:** `.\cron\run_daily_sync.bat`
-- **Linux / macOS:** `./cron/run_daily_sync.sh`
+La base de datos local (`data/afp_monitor.db`) no se incluye en el repositorio, por lo que al clonar por primera vez en un equipo nuevo parte vacía.
+
+- **Carga inicial completa (Histórico 2020–2026 de todos los multifondos `A`–`E`):**
+  ```powershell
+  .\.venv\Scripts\python.exe -c "from src.database import init_db; from src.scraper import extraer_historico_csv, extraer_todos_los_fondos_dia; from src.repository import upsert_cuotas; init_db(); [upsert_cuotas(extraer_historico_csv(f, 2020, 2026)) for f in ['A','B','C','D','E']]; upsert_cuotas(extraer_todos_los_fondos_dia()); print('Historico 2020-2026 cargado!')"
+  ```
+- **Sincronización diaria rápida (solo último día publicado):**
+  - **Windows:** `.\cron\run_daily_sync.bat`
+  - **Linux / macOS:** `./cron/run_daily_sync.sh`
 
 ### 3. Iniciar el servidor de desarrollo
 ```bash
