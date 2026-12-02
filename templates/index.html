@@ -455,7 +455,12 @@
       <div id="tab-predictor" class="tab-content" role="tabpanel">
         <div class="tab-header">
           <h3>Monitor Predictivo (Nowcast)</h3>
-          <span class="badge badge-accent" id="predictor-badge-fondo">Fondo A</span>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <button id="btn-hist-nowcast" class="btn-hud-history btn-chart-hist" type="button" title="Ver historial diario de predicciones Nowcast guardadas en BD">
+              <i class="fa-solid fa-clock-rotate-left"></i> Historial
+            </button>
+            <span class="badge badge-accent" id="predictor-badge-fondo">Fondo A</span>
+          </div>
         </div>
         <div class="predictor-sidebar-body" id="predictor-sidebar-body">
           <!-- Resumen de señal de alerta + factores de mercado en vivo -->
@@ -877,10 +882,59 @@
     </div>
   </div>
 
+  <!-- MODAL HISTORIAL DE PREDICCIONES NOWCAST -->
+  <div id="modal-hist-nowcast" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-hn-title">
+    <div class="modal-card modal-sim-wide">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="kpi-icon cyan" style="width: 32px; height: 32px; font-size: 0.9rem;">
+            <i class="fa-solid fa-shield-halved"></i>
+          </div>
+          <div>
+            <h3 id="modal-hn-title">Historial de Predicciones (Nowcast)</h3>
+            <span class="modal-subtitle">Registro diario al cierre guardado en BD SQLite local</span>
+          </div>
+        </div>
+        <button class="btn-close-modal" id="btn-close-hist-nowcast" type="button" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="modal-body">
+        <div class="hist-controls-bar" style="margin-bottom:10px;">
+          <div class="hist-filters-right" style="width:100%; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <select id="hn-fondo" class="form-select-hud">
+              <option value="">Fondo: Todos</option>
+              <option value="A">Fondo A</option>
+              <option value="B">Fondo B</option>
+              <option value="C">Fondo C</option>
+              <option value="D">Fondo D</option>
+              <option value="E">Fondo E</option>
+            </select>
+            <span id="hn-total-badge" class="badge-hud" style="margin-left:auto;">-- registros</span>
+          </div>
+        </div>
+        <div class="hist-table-wrap">
+          <table class="modal-table hist-table">
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Fondo</th>
+                <th class="text-right">Nowcast (%)</th>
+                <th>Señal / Sesgo</th>
+                <th class="text-right">RV Global</th>
+                <th class="text-right">Bolsa Local</th>
+                <th class="text-right">USD/CLP</th>
+              </tr>
+            </thead>
+            <tbody id="hn-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- TOAST NOTIFICACIÓN -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- SCRIPT CLIENTE HUD -->
-  <script src="/static/js/app.js?v=1.0.4"></script>
+  <script src="/static/js/app.js?v=1.0.5"></script>
 </body>
 </html>

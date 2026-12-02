@@ -26,6 +26,7 @@ class AutoSyncScheduler:
         self.last_status: str = "Inactivo"
         self.last_market_sync: Optional[datetime] = None
         self.last_market_status: str = "Iniciando"
+        self._last_nowcast_saved_date: Optional[str] = None
 
     def esta_en_ventana(self, dt: datetime) -> bool:
         """
@@ -91,14 +92,16 @@ class AutoSyncScheduler:
                     self.last_market_sync = datetime.now(CHILE_TZ)
                     count = len(data.get("factores", {}))
                     self.last_market_status = f"Actualizado ({count} indicadores)"
-                    # Guardar registro diario de predicción Nowcast en SQLite para los 5 fondos
+                    # Guardar únicamente el último cierre del día (>= 18:00 hrs Chile) para no sobrecargar la BD cada 60s
                     fecha_hoy_cl = self.last_market_sync.strftime("%Y-%m-%d")
-                    for f in FONDOS:
-                        try:
-                            nc = estimar_nowcast_fondo(f, data)
-                            await loop.run_in_executor(None, guardar_prediccion_nowcast, fecha_hoy_cl, nc, data)
-                        except Exception:
-                            pass
+                    if self.last_market_sync.hour >= 18 and self._last_nowcast_saved_date != fecha_hoy_cl:
+                        for f in FONDOS:
+                            try:
+                                nc = estimar_nowcast_fondo(f, data)
+                                await loop.run_in_executor(None, guardar_prediccion_nowcast, fecha_hoy_cl, nc, data)
+                            except Exception:
+                                pass
+                        self._last_nowcast_saved_date = fecha_hoy_cl
                     logger.debug(f"Factores externos sincronizados: {count}")
                 except Exception as e:
                     self.last_market_status = f"Error: {e}"

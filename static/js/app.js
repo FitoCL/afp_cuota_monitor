@@ -2100,3 +2100,75 @@ function verificarNotificacion1830() {
     });
   }
 })();
+
+
+// ================================================================
+// MODAL HISTORIAL DE PREDICCIONES NOWCAST
+// ================================================================
+(function initHistorialNowcastModal() {
+  const btnOpen = document.getElementById('btn-hist-nowcast');
+  const modal = document.getElementById('modal-hist-nowcast');
+  const btnClose = document.getElementById('btn-close-hist-nowcast');
+  const selFondo = document.getElementById('hn-fondo');
+  const tbody = document.getElementById('hn-tbody');
+  const totalBadge = document.getElementById('hn-total-badge');
+
+  if (!btnOpen || !modal) return;
+
+  async function cargarTabla() {
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;opacity:0.7;">Cargando predicciones...</td></tr>';
+    const params = new URLSearchParams();
+    if (selFondo && selFondo.value) params.set('fondo', selFondo.value);
+
+    try {
+      const res = await fetch(`/api/simulador/registro?${params.toString()}`);
+      const data = await res.json();
+      const regs = data.registros || [];
+
+      if (totalBadge) totalBadge.textContent = `${regs.length} registros`;
+
+      if (regs.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;opacity:0.7;">Sin predicciones guardadas aún (se registran al cierre diario >= 18:00 hrs).</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = regs.map(r => {
+        const nc = Number(r.nowcast_pct || 0);
+        const ncTxt = `${nc > 0 ? '+' : ''}${nc.toFixed(2)}%`;
+        const ncCls = nc > 0 ? 'pos' : (nc < 0 ? 'neg' : '');
+        const rv = r.rv_global_pct !== null && r.rv_global_pct !== undefined ? `${r.rv_global_pct > 0 ? '+' : ''}${Number(r.rv_global_pct).toFixed(2)}%` : '--';
+        const bl = r.bolsa_local_pct !== null && r.bolsa_local_pct !== undefined ? `${r.bolsa_local_pct > 0 ? '+' : ''}${Number(r.bolsa_local_pct).toFixed(2)}%` : '--';
+        const usd = r.usd_clp_pct !== null && r.usd_clp_pct !== undefined ? `${r.usd_clp_pct > 0 ? '+' : ''}${Number(r.usd_clp_pct).toFixed(2)}%` : '--';
+        return `
+          <tr>
+            <td>${formatFechaCL(r.fecha)}</td>
+            <td>Fondo ${r.fondo}</td>
+            <td class="text-right ${ncCls}"><strong>${ncTxt}</strong></td>
+            <td>${r.sesgo || r.etiqueta || '--'}</td>
+            <td class="text-right">${rv}</td>
+            <td class="text-right">${bl}</td>
+            <td class="text-right">${usd}</td>
+          </tr>
+        `;
+      }).join('');
+    } catch (e) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#ef4444;">Error cargando historial de predicciones.</td></tr>';
+    }
+  }
+
+  btnOpen.addEventListener('click', () => {
+    modal.classList.remove('hidden');
+    cargarTabla();
+  });
+
+  if (btnClose) {
+    btnClose.addEventListener('click', () => modal.classList.add('hidden'));
+  }
+
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) modal.classList.add('hidden');
+  });
+
+  if (selFondo) selFondo.addEventListener('change', cargarTabla);
+})();
