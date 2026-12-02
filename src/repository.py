@@ -1,8 +1,28 @@
 import sqlite3
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from src.database import get_db_connection
 from src.models import CuotaRegistro
+
+
+def _confirmar_fechas_anteriores(conn: sqlite3.Connection) -> None:
+    """
+    Marca como CONFIRMADO (es_provisorio = 0) todas las fechas anteriores a la última publicada.
+    Si ya pasaron las 00:00 de un día hábil posterior a la última fecha publicada,
+    también confirma la última fecha.
+    """
+    row = conn.execute("SELECT MAX(fecha) as max_f FROM valores_cuota;").fetchone()
+    if not row or not row["max_f"]:
+        return
+    max_f = row["max_f"]
+    conn.execute("UPDATE valores_cuota SET es_provisorio = 0 WHERE fecha < ? AND es_provisorio = 1;", (max_f,))
+    conn.execute("UPDATE historial_inversion SET es_provisorio = 0 WHERE fecha < ? AND es_provisorio = 1;", (max_f,))
+
+    ahora_cl = datetime.now(ZoneInfo("America/Santiago"))
+    if ahora_cl.weekday() < 5 and ahora_cl.strftime("%Y-%m-%d") > max_f:
+        conn.execute("UPDATE valores_cuota SET es_provisorio = 0 WHERE fecha = ? AND es_provisorio = 1;", (max_f,))
+        conn.execute("UPDATE historial_inversion SET es_provisorio = 0 WHERE fecha = ? AND es_provisorio = 1;", (max_f,))
 
 def upsert_cuotas(registros: List[CuotaRegistro], db_path=None) -> int:
     """
@@ -30,6 +50,7 @@ def upsert_cuotas(registros: List[CuotaRegistro], db_path=None) -> int:
     kwargs = {"db_path": db_path} if db_path else {}
     with get_db_connection(**kwargs) as conn:
         cursor = conn.executemany(sql, data)
+        _confirmar_fechas_anteriores(conn)
         conn.commit()
         return cursor.rowcount
 
@@ -437,6 +458,7 @@ def sincronizar_historial_inversion(tipo: Optional[str] = None, db_path=None) ->
 
         kwargs = {"db_path": db_path} if db_path else {}
         with get_db_connection(**kwargs) as conn:
+            _confirmar_fechas_anteriores(conn)
             conn.execute("DELETE FROM historial_inversion WHERE tipo = ? AND strftime('%w', fecha) IN ('0', '6');", (t,))
             rows = conn.execute("""
                 SELECT fecha, valor_cuota, es_provisorio
