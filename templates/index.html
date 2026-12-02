@@ -959,6 +959,16 @@
         </div>
       </div>
       <div class="modal-body">
+        <div class="hist-controls-bar" style="margin-bottom:10px;">
+          <div class="pill-filters" id="fc-period-pills" role="group" aria-label="Segmentadores de evolución del indicador">
+            <button type="button" class="pill" data-period="7d">7D</button>
+            <button type="button" class="pill" data-period="15d">15D</button>
+            <button type="button" class="pill active" data-period="1m">1M</button>
+            <button type="button" class="pill" data-period="3m">3M</button>
+            <button type="button" class="pill" data-period="6m">6M</button>
+            <button type="button" class="pill" data-period="1a">1A</button>
+          </div>
+        </div>
         <div class="hist-summary-strip" style="margin-bottom:12px;">
           <div class="hist-sum-box">
             <span class="hist-sum-label">Valor Actual</span>
@@ -969,7 +979,7 @@
             <span class="hist-sum-val" id="fc-var-1d">--</span>
           </div>
           <div class="hist-sum-box">
-            <span class="hist-sum-label">Var. 5 Días</span>
+            <span class="hist-sum-label" id="fc-var-per-label">Var. Período</span>
             <span class="hist-sum-val" id="fc-var-5d">--</span>
           </div>
           <div class="hist-sum-box">
@@ -988,6 +998,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- SCRIPT CLIENTE HUD -->
-  <script src="/static/js/app.js?v=1.0.7"></script>
+  <script src="/static/js/app.js?v=1.0.8"></script>
 </body>
 </html>

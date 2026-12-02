@@ -512,17 +512,33 @@ def exportar_registro_predicciones_xlsx(
     )
 
 
+@router.get("/mercado/factor/{factor_key}/serie")
+def obtener_serie_factor_mercado(
+    factor_key: str,
+    periodo: str = Query(default="1m", pattern="^(7d|15d|1m|3m|6m|1a|1y)$")
+):
+    """Devuelve la evolución de un indicador externo para el período indicado (7d, 15d, 1m, 3m, 6m, 1a)."""
+    from src.predictor import get_factor_serie_periodo
+    serie = get_factor_serie_periodo(factor_key=factor_key, periodo=periodo)
+    if not serie:
+        raise HTTPException(status_code=404, detail=f"Indicador '{factor_key}' no disponible")
+    return serie
+
+
 @router.get("/mercado/factor/{factor_key}/export")
-def exportar_factor_mercado_xlsx(factor_key: str):
-    """Exporta a Excel (.xlsx) la serie histórica reciente de un indicador externo."""
+def exportar_factor_mercado_xlsx(
+    factor_key: str,
+    periodo: str = Query(default="1m", pattern="^(7d|15d|1m|3m|6m|1a|1y)$")
+):
+    """Exporta a Excel (.xlsx) la serie histórica de un indicador externo según el período seleccionado."""
     from io import BytesIO
     from fastapi.responses import StreamingResponse
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
+    from src.predictor import get_factor_serie_periodo
 
     key_norm = factor_key.strip().upper()
-    data = get_factores_mercado_en_vivo(force_refresh=False)
-    factor = (data.get("factores") or {}).get(key_norm)
+    factor = get_factor_serie_periodo(factor_key=key_norm, periodo=periodo)
     if not factor:
         raise HTTPException(status_code=404, detail=f"Indicador '{factor_key}' no encontrado")
 

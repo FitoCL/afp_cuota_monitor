@@ -2203,17 +2203,19 @@ function verificarNotificacion1830() {
   const valEl = document.getElementById('fc-val-actual');
   const v1El = document.getElementById('fc-var-1d');
   const v5El = document.getElementById('fc-var-5d');
+  const vPerLabelEl = document.getElementById('fc-var-per-label');
   const fechaEl = document.getElementById('fc-fecha');
+  const pillsWrap = document.getElementById('fc-period-pills');
   const canvas = document.getElementById('chartFactorEvolucion');
 
   if (!modal || !canvas) return;
   let factorChartInst = null;
   let activeFactorKey = null;
+  let activeFactorPeriodo = '1m';
 
-  window.abrirGraficoFactor = function(key, factorObj) {
-    activeFactorKey = key;
+  function renderSerie(key, factorObj, periodoLabel) {
     if (titleEl) titleEl.textContent = factorObj.nombre || key;
-    if (subEl) subEl.textContent = `Símbolo: ${factorObj.symbol || key} · Evolución últimos ${(factorObj.fechas || []).length} cierres`;
+    if (subEl) subEl.textContent = `Símbolo: ${factorObj.symbol || key} · Evolución ${periodoLabel.toUpperCase()} (${(factorObj.fechas || []).length} cierres)`;
     if (valEl) {
       valEl.textContent = key === 'USDCLP'
         ? `$${Number(factorObj.precio).toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} CLP`
@@ -2227,9 +2229,11 @@ function verificarNotificacion1830() {
       v1El.textContent = fmtVar(factorObj.var_1d_pct);
       v1El.className = `hist-sum-val ${factorObj.var_1d_pct >= 0 ? 'pos' : 'neg'}`;
     }
+    const varPerVal = factorObj.var_periodo_pct !== undefined ? factorObj.var_periodo_pct : factorObj.var_5d_pct;
+    if (vPerLabelEl) vPerLabelEl.textContent = `Var. ${periodoLabel.toUpperCase()}`;
     if (v5El) {
-      v5El.textContent = fmtVar(factorObj.var_5d_pct);
-      v5El.className = `hist-sum-val ${factorObj.var_5d_pct >= 0 ? 'pos' : 'neg'}`;
+      v5El.textContent = fmtVar(varPerVal);
+      v5El.className = `hist-sum-val ${varPerVal >= 0 ? 'pos' : 'neg'}`;
     }
     if (fechaEl) fechaEl.textContent = formatFechaCL(factorObj.fecha);
 
@@ -2252,7 +2256,7 @@ function verificarNotificacion1830() {
           borderColor: colorLine,
           backgroundColor: key === 'USDCLP' ? 'rgba(251, 191, 36, 0.14)' : 'rgba(56, 189, 248, 0.14)',
           borderWidth: 2,
-          pointRadius: 2.5,
+          pointRadius: values.length > 70 ? 1 : 2.5,
           pointHoverRadius: 5,
           fill: true,
           tension: 0.25
@@ -2281,9 +2285,41 @@ function verificarNotificacion1830() {
         }
       }
     });
+  }
 
+  async function cargarSeriePeriodo(key, periodo) {
+    activeFactorPeriodo = periodo;
+    if (subEl) subEl.textContent = `Cargando evolución ${periodo.toUpperCase()}...`;
+    try {
+      const res = await fetch(`/api/mercado/factor/${encodeURIComponent(key)}/serie?periodo=${encodeURIComponent(periodo)}`);
+      if (!res.ok) throw new Error('Error consultando serie');
+      const serie = await res.json();
+      renderSerie(key, serie, periodo);
+    } catch (e) {
+      if (subEl) subEl.textContent = 'Error cargando evolución del período.';
+    }
+  }
+
+  window.abrirGraficoFactor = function(key, factorObj) {
+    activeFactorKey = key;
+    activeFactorPeriodo = '1m';
+    if (pillsWrap) {
+      pillsWrap.querySelectorAll('.pill').forEach(b => b.classList.toggle('active', b.dataset.period === '1m'));
+    }
+    renderSerie(key, factorObj, '1m');
     modal.classList.remove('hidden');
   };
+
+  if (pillsWrap) {
+    pillsWrap.querySelectorAll('.pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!activeFactorKey) return;
+        pillsWrap.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        cargarSeriePeriodo(activeFactorKey, btn.dataset.period || '1m');
+      });
+    });
+  }
 
   if (btnClose) {
     btnClose.addEventListener('click', () => modal.classList.add('hidden'));
@@ -2294,7 +2330,7 @@ function verificarNotificacion1830() {
   if (btnExport) {
     btnExport.addEventListener('click', () => {
       if (!activeFactorKey) return;
-      window.location.href = `/api/mercado/factor/${encodeURIComponent(activeFactorKey)}/export`;
+      window.location.href = `/api/mercado/factor/${encodeURIComponent(activeFactorKey)}/export?periodo=${encodeURIComponent(activeFactorPeriodo)}`;
     });
   }
 })();

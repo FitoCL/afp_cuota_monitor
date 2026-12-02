@@ -385,3 +385,102 @@ def estimar_nowcast_fondo(
         },
         "indicadores_tecnicos": tecnico
     }
+
+
+def get_factor_serie_periodo(factor_key: str, periodo: str = "1m") -> Optional[Dict[str, Any]]:
+    """
+    Obtiene la serie histórica de un indicador externo para un período específico:
+    7d, 15d, 1m, 3m, 6m, 1a (1y).
+    """
+    key_norm = (factor_key or "").strip().upper()
+    per_norm = (periodo or "1m").strip().lower()
+
+    range_map = {
+        "7d": ("1mo", 7),
+        "15d": ("1mo", 15),
+        "1m": ("1mo", 22),
+        "3m": ("3mo", 65),
+        "6m": ("6mo", 130),
+        "1a": ("1y", 252),
+        "1y": ("1y", 252),
+    }
+    yahoo_range, max_pts = range_map.get(per_norm, ("1mo", 22))
+
+    sym_map = {
+        "ACWI": ("Renta Variable Global (ACWI)", "ACWI"),
+        "SP500": ("S&P 500 (EE.UU.)", "%5EGSPC"),
+        "DOWJONES": ("Dow Jones Industrial (^DJI)", "%5EDJI"),
+        "ECH": ("Chile ETF (ECH USD)", "ECH"),
+        "USDCLP": ("Dólar Observado (USD/CLP)", "CLP%3DX"),
+        "TLT": ("Renta Fija Global (Bonos 20Y)", "TLT"),
+        "US10Y": ("Tasa Bono Tesoro 10Y (%)", "%5ETNX"),
+    }
+
+    def _fetch_full(sym: str) -> Optional[Dict[str, Any]]:
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range={yahoo_range}&interval=1d"
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=8)
+            r.raise_for_status()
+            res = r.json()["chart"]["result"][0]
+            timestamps = res.get("timestamp", [])
+            closes = res["indicators"]["quote"][0].get("close", [])
+            valid = [(ts, c) for ts, c in zip(timestamps, closes) if c is not None]
+            if not valid:
+                return None
+            valid = valid[-max_pts:]
+            meta = res.get("meta", {})
+            tz_name = "America/Santiago" if "CLP" in sym.upper() else meta.get("exchangeTimezoneName", "America/New_York")
+            try:
+                tz = ZoneInfo(tz_name)
+            except Exception:
+                tz = ZoneInfo("America/Santiago")
+            fechas = [datetime.fromtimestamp(x[0], tz).strftime("%Y-%m-%d") for x in valid]
+            vals = [round(x[1], 4) for x in valid]
+            return {"fechas": fechas, "closes": vals}
+        except Exception:
+            return None
+
+    if key_norm == "CHILE_CLP":
+        ech = _fetch_full("ECH")
+        fx = _fetch_full("CLP%3DX")
+        if not ech or not fx:
+            return None
+        fx_map = dict(zip(fx["fechas"], fx["closes"]))
+        last_fx = fx["closes"][-1]
+        fechas = []
+        closes = []
+        for f_d, c_e in zip(ech["fechas"], ech["closes"]):
+            fechas.append(f_d)
+            closes.append(round(c_e * fx_map.get(f_d, last_fx), 2))
+        nombre, symbol = "Bolsa Local Proxy (CLP)", "ECH*CLP"
+    elif key_norm in sym_map:
+        nombre, sym = sym_map[key_norm]
+        s = _fetch_full(sym)
+        if not s:
+            return None
+        fechas, closes = s["fechas"], s["closes"]
+        symbol = sym.replace("%5E", "^").replace("%3D", "=")
+    else:
+        return None
+
+    if not closes:
+        return None
+
+    last_c = closes[-1]
+    prev_c = closes[-2] if len(closes) >= 2 else last_c
+    base_p = closes[0]
+    var_1d = ((last_c - prev_c) / prev_c) * 100 if prev_c else 0.0
+    var_per = ((last_c - base_p) / base_p) * 100 if base_p else 0.0
+
+    return {
+        "key": key_norm,
+        "nombre": nombre,
+        "symbol": symbol,
+        "periodo": per_norm,
+        "precio": last_c,
+        "var_1d_pct": round(var_1d, 3),
+        "var_periodo_pct": round(var_per, 3),
+        "fecha": fechas[-1],
+        "fechas": fechas,
+        "closes": closes
+    }
