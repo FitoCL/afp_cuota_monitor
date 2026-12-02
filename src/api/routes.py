@@ -348,10 +348,13 @@ def exportar_historial_xlsx(
             elif col_idx == 4:
                 c.number_format = "$#,##0.00"
             elif col_idx == 5:
+                _style_delta_cell(c, val, is_pct=False)
                 c.number_format = "+0.00%;-0.00%;0.00%"
             elif col_idx == 6:
                 c.number_format = "#,##0.0000"
             elif col_idx in (7, 8, 9):
+                if col_idx in (8, 9):
+                    _style_delta_cell(c, val, is_pct=False)
                 c.number_format = "$#,##0;-$#,##0;$0"
 
     col_widths = [13, 12, 8, 18, 13, 14, 18, 18, 21, 13]
