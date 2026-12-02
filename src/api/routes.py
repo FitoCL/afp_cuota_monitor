@@ -389,6 +389,26 @@ def historial_cuotas_tabla(
     return get_historial_cuotas_tabla(fondo=fondo, afp=afp, anio=anio, mes=mes, dia=dia, limit=limit)
 
 
+def _style_delta_cell(cell, val, is_pct: bool = False) -> None:
+    """Aplica color verde a valores positivos y rojo a negativos en celdas Excel."""
+    from openpyxl.styles import Font, PatternFill, Alignment
+    if val is None:
+        return
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return
+    cell.alignment = Alignment(horizontal="right")
+    if is_pct:
+        cell.number_format = '+0.00;-0.00;0.00'
+    if num > 0:
+        cell.font = Font(name="Calibri", size=10, bold=True, color="059669")
+        cell.fill = PatternFill(start_color="ECFDF5", end_color="ECFDF5", fill_type="solid")
+    elif num < 0:
+        cell.font = Font(name="Calibri", size=10, bold=True, color="DC2626")
+        cell.fill = PatternFill(start_color="FEF2F2", end_color="FEF2F2", fill_type="solid")
+
+
 @router.get("/cuotas/historial/export")
 def exportar_historial_cuotas_xlsx(
     fondo: str = Query(default="A", pattern="^[A-E]$"),
@@ -429,6 +449,7 @@ def exportar_historial_cuotas_xlsx(
             r["valor_cuota"],
             r["var_dia_pct"]
         ])
+        _style_delta_cell(ws.cell(row=ws.max_row, column=5), r["var_dia_pct"], is_pct=True)
 
     for col in ws.columns:
         max_len = max(len(str(cell.value or "")) for cell in col)
@@ -483,15 +504,26 @@ def exportar_registro_predicciones_xlsx(
         f_iso = r.get("fecha_prediccion") or ""
         parts = f_iso.split("-")
         fecha_cl = f"{parts[2]}-{parts[1]}-{parts[0]}" if len(parts) == 3 else f_iso
-        ws.append([
-            fecha_cl,
-            f"Fondo {r.get('fondo')}",
+        vals = [
             r.get("retorno_estimado_pct"),
-            r.get("senal") or "--",
             r.get("acwi_pct"),
             r.get("sp500_pct"),
             r.get("usdclp_pct")
+        ]
+        ws.append([
+            fecha_cl,
+            f"Fondo {r.get('fondo')}",
+            vals[0],
+            r.get("senal") or "--",
+            vals[1],
+            vals[2],
+            vals[3]
         ])
+        row_idx = ws.max_row
+        _style_delta_cell(ws.cell(row=row_idx, column=3), vals[0], is_pct=True)
+        _style_delta_cell(ws.cell(row=row_idx, column=5), vals[1], is_pct=True)
+        _style_delta_cell(ws.cell(row=row_idx, column=6), vals[2], is_pct=True)
+        _style_delta_cell(ws.cell(row=row_idx, column=7), vals[3], is_pct=True)
 
     for col in ws.columns:
         max_len = max(len(str(cell.value or "")) for cell in col)
@@ -570,6 +602,7 @@ def exportar_factor_mercado_xlsx(
 
     for row in reversed(rows_out):
         ws.append(row)
+        _style_delta_cell(ws.cell(row=ws.max_row, column=5), row[4], is_pct=True)
 
     for col in ws.columns:
         max_len = max(len(str(cell.value or "")) for cell in col)
