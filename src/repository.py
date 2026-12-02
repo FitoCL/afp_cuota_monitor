@@ -20,7 +20,16 @@ def _confirmar_fechas_anteriores(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE historial_inversion SET es_provisorio = 0 WHERE fecha < ? AND es_provisorio = 1;", (max_f,))
 
     ahora_cl = datetime.now(ZoneInfo("America/Santiago"))
-    if ahora_cl.weekday() < 5 and ahora_cl.strftime("%Y-%m-%d") > max_f:
+    dt_max = datetime.strptime(max_f, "%Y-%m-%d").date()
+    hoy_cl = ahora_cl.date()
+    dias_habiles = 0
+    cur = dt_max + timedelta(days=1)
+    while cur <= hoy_cl:
+        if cur.weekday() < 5:
+            dias_habiles += 1
+        cur += timedelta(days=1)
+
+    if dias_habiles >= 2:
         conn.execute("UPDATE valores_cuota SET es_provisorio = 0 WHERE fecha = ? AND es_provisorio = 1;", (max_f,))
         conn.execute("UPDATE historial_inversion SET es_provisorio = 0 WHERE fecha = ? AND es_provisorio = 1;", (max_f,))
 
