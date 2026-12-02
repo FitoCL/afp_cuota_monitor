@@ -247,7 +247,7 @@ function renderizarPanelUltimoValorCuota(resumen) {
 
     if (desfaseText) {
       const etiquetaDesfase = diasHabiles > 0
-        ? `desfase T-${diasHabiles} (${diasHabiles} día${diasHabiles !== 1 ? 's' : ''} hábil${diasHabiles !== 1 ? 'es' : ''})`
+        ? `T-${diasHabiles}`
         : 'al día (T-0)';
       desfaseText.innerHTML = `Cierre <strong>${fechaPublicada}</strong> (${etiquetaDesfase}). Plazo legal SP: T+1 a T+2 días hábiles.`;
     }
@@ -255,16 +255,21 @@ function renderizarPanelUltimoValorCuota(resumen) {
 
   container.innerHTML = '';
   const afps = resumen.afps || [];
+  const miAfpActiva = (typeof lastInversionConfig !== 'undefined' && lastInversionConfig && lastInversionConfig.afp)
+    ? lastInversionConfig.afp.toUpperCase()
+    : null;
 
   afps.forEach(item => {
     const color = AFP_COLORS[item.afp] || '#38bdf8';
+    const isMyAfp = miAfpActiva && item.afp.toUpperCase() === miAfpActiva;
     const row = document.createElement('div');
-    row.className = 'latest-item-row';
+    row.className = `latest-item-row${isMyAfp ? ' my-afp-highlight' : ''}`;
+    row.dataset.afp = item.afp.toUpperCase();
     row.innerHTML = `
       <div class="latest-item-left">
         <div class="latest-color-bar" style="background-color: ${color};"></div>
         <div>
-          <span class="latest-afp-name">AFP ${item.afp}</span>
+          <span class="latest-afp-name">AFP ${item.afp}${isMyAfp ? '<span class="my-afp-badge">MI FONDO</span>' : ''}</span>
           <span class="latest-afp-share">Share: ${item.market_share_pct ? item.market_share_pct.toFixed(1) + '%' : '-'}</span>
         </div>
       </div>
@@ -928,6 +933,28 @@ function renderizarTabPredictivo(simData, facData) {
 
 // Lógica del Modal Simulador de Escenarios
 let lastInversionSaldoClp = null;
+let lastInversionConfig = null;
+
+function actualizarResaltadoMiAfp() {
+  const miAfp = (lastInversionConfig && lastInversionConfig.afp) ? lastInversionConfig.afp.toUpperCase() : null;
+  document.querySelectorAll('#latest-values-list .latest-item-row').forEach(row => {
+    const afpName = (row.dataset.afp || '').toUpperCase();
+    const isMatch = Boolean(miAfp && afpName === miAfp);
+    row.classList.toggle('my-afp-highlight', isMatch);
+    const nameEl = row.querySelector('.latest-afp-name');
+    if (nameEl) {
+      const existingBadge = nameEl.querySelector('.my-afp-badge');
+      if (isMatch && !existingBadge) {
+        const b = document.createElement('span');
+        b.className = 'my-afp-badge';
+        b.textContent = 'MI FONDO';
+        nameEl.appendChild(b);
+      } else if (!isMatch && existingBadge) {
+        existingBadge.remove();
+      }
+    }
+  });
+}
 
 async function abrirModalSimulador() {
   const modal = document.getElementById('modal-simulador');
@@ -1295,6 +1322,8 @@ function renderizarMiInversion(data, syncInputs = false) {
 
   if (!data.configurada || !data.seguimiento) {
     lastInversionSaldoClp = null;
+    lastInversionConfig = null;
+    actualizarResaltadoMiAfp();
     if (badge) {
       badge.textContent = 'Sin configurar';
       badge.className = 'badge badge-accent';
@@ -1308,6 +1337,8 @@ function renderizarMiInversion(data, syncInputs = false) {
   }
 
   const s = data.seguimiento;
+  lastInversionConfig = { afp: s.afp, fondo: s.fondo };
+  actualizarResaltadoMiAfp();
   if (s.saldo_actual_clp > 0) {
     lastInversionSaldoClp = Math.round(s.saldo_actual_clp);
     const capInput = document.getElementById('sim-capital-input');
