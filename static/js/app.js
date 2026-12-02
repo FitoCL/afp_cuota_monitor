@@ -1996,3 +1996,104 @@ function verificarNotificacion1830() {
   }
 }
 
+
+
+// ================================================================
+// MODAL HISTORIAL DE VALORES CUOTA POR AFP Y FONDO
+// ================================================================
+(function initHistorialCuotasModal() {
+  const btnOpen = document.getElementById('btn-hist-cuotas');
+  const modal = document.getElementById('modal-hist-cuotas');
+  const btnClose = document.getElementById('btn-close-hist-cuotas');
+  const selFondo = document.getElementById('hc-fondo');
+  const selAfp = document.getElementById('hc-afp');
+  const selAnio = document.getElementById('hc-anio');
+  const selMes = document.getElementById('hc-mes');
+  const tbody = document.getElementById('hc-tbody');
+  const totalBadge = document.getElementById('hc-total-badge');
+
+  if (!btnOpen || !modal) return;
+
+  async function cargarTabla() {
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;opacity:0.7;">Cargando registros...</td></tr>';
+    const params = new URLSearchParams();
+    params.set('fondo', selFondo.value || 'A');
+    if (selAfp.value && selAfp.value !== 'TODAS') params.set('afp', selAfp.value);
+    if (selAnio.value) params.set('anio', selAnio.value);
+    if (selMes.value) params.set('mes', selMes.value);
+
+    try {
+      const res = await fetch(`/api/cuotas/historial?${params.toString()}`);
+      const data = await res.json();
+
+      if (selAnio && selAnio.options.length <= 1 && Array.isArray(data.anios_disponibles)) {
+        data.anios_disponibles.forEach(y => {
+          const opt = document.createElement('option');
+          opt.value = y;
+          opt.textContent = y;
+          selAnio.appendChild(opt);
+        });
+      }
+
+      if (totalBadge) {
+        totalBadge.textContent = `${data.total || 0} registros (mostrando ${(data.registros || []).length})`;
+      }
+
+      if (!data.registros || data.registros.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;opacity:0.7;">Sin registros para los filtros seleccionados.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = data.registros.map(r => {
+        const varPct = r.var_dia_pct;
+        const varTxt = varPct !== null && varPct !== undefined
+          ? `${varPct > 0 ? '+' : ''}${varPct.toFixed(2)}%`
+          : '--';
+        const varCls = varPct > 0 ? 'pos' : (varPct < 0 ? 'neg' : '');
+        const patMM = r.patrimonio ? `$${Math.round(r.patrimonio / 1e6).toLocaleString('es-CL')}` : '--';
+        const estadoHtml = r.es_provisorio
+          ? '<span class="badge-prov">PROVISORIO</span>'
+          : '<span class="badge-conf">CONFIRMADO</span>';
+        return `
+          <tr>
+            <td>${formatFechaCL(r.fecha)}</td>
+            <td>Fondo ${r.fondo}</td>
+            <td><strong>${r.afp}</strong></td>
+            <td>${formatCLP(r.valor_cuota)}</td>
+            <td class="${varCls}">${varTxt}</td>
+            <td>${patMM}</td>
+            <td>${estadoHtml}</td>
+          </tr>
+        `;
+      }).join('');
+    } catch (e) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#ef4444;">Error cargando historial de cuotas.</td></tr>';
+    }
+  }
+
+  btnOpen.addEventListener('click', () => {
+    if (typeof currentFondo !== 'undefined' && selFondo) selFondo.value = currentFondo;
+    modal.classList.add('open');
+    modal.setAttribute('aria-hidden', 'false');
+    cargarTabla();
+  });
+
+  if (btnClose) {
+    btnClose.addEventListener('click', () => {
+      modal.classList.remove('open');
+      modal.setAttribute('aria-hidden', 'true');
+    });
+  }
+
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) {
+      modal.classList.remove('open');
+      modal.setAttribute('aria-hidden', 'true');
+    }
+  });
+
+  [selFondo, selAfp, selAnio, selMes].forEach(el => {
+    if (el) el.addEventListener('change', cargarTabla);
+  });
+})();

@@ -779,3 +779,80 @@ def get_registro_predicciones(
                 LIMIT ?;
             """, (limite,)).fetchall()
         return [dict(r) for r in rows]
+
+
+def get_historial_cuotas_tabla(
+    fondo: str = "A",
+    afp: Optional[str] = None,
+    anio: Optional[int] = None,
+    mes: Optional[int] = None,
+    dia: Optional[int] = None,
+    limit: int = 300,
+    db_path=None
+) -> Dict[str, Any]:
+    """
+    Retorna el registro histórico de valores cuota desde la BD local SQLite
+    para cualquier fondo (A-E) y AFP (o todas), excluyendo fines de semana.
+    """
+    fondo_norm = (fondo or "A").strip().upper()
+    afp_norm = afp.strip().upper() if (afp and afp.strip().upper() != "TODAS") else None
+
+    kwargs = {"db_path": db_path} if db_path else {}
+    with get_db_connection(**kwargs) as conn:
+        anios_disp = [r["anio"] for r in conn.execute(
+            "SELECT DISTINCT substr(fecha, 1, 4) as anio FROM valores_cuota ORDER BY anio DESC;"
+        ).fetchall()]
+        afps_disp = [r["afp"] for r in conn.execute(
+            "SELECT DISTINCT afp FROM valores_cuota WHERE fondo = ? ORDER BY afp ASC;", (fondo_norm,)
+        ).fetchall()]
+
+        query = """
+            SELECT fecha, fondo, afp, valor_cuota, patrimonio, es_provisorio
+            FROM valores_cuota
+            WHERE fondo = ? AND strftime('%w', fecha) NOT IN ('0', '6')
+        """
+        params: List[Any] = [fondo_norm]
+        if afp_norm:
+            query += " AND afp = ?"
+            params.append(afp_norm)
+        query += " ORDER BY fecha ASC, afp ASC;"
+
+        all_rows = conn.execute(query, params).fetchall()
+
+        prev_by_afp: Dict[str, float] = {}
+        enriched: List[Dict[str, Any]] = []
+        for r in all_rows:
+            a = r["afp"]
+            vc = r["valor_cuota"]
+            vc_prev = prev_by_afp.get(a)
+            var_pct = round(((vc - vc_prev) / vc_prev) * 100, 3) if (vc_prev and vc_prev > 0) else None
+            enriched.append({
+                "fecha": r["fecha"],
+                "fondo": r["fondo"],
+                "afp": a,
+                "valor_cuota": vc,
+                "var_dia_pct": var_pct,
+                "patrimonio": r["patrimonio"],
+                "es_provisorio": r["es_provisorio"]
+            })
+            prev_by_afp[a] = vc
+
+        # Filtrar por año/mes/día si corresponde
+        if any([anio, mes, dia]):
+            enriched = [
+                x for x in enriched
+                if (not anio or x["fecha"].startswith(f"{anio:04d}-"))
+                and (not mes or x["fecha"][5:7] == f"{mes:02d}")
+                and (not dia or x["fecha"][8:10] == f"{dia:02d}")
+            ]
+
+        enriched.sort(key=lambda x: (x["fecha"], x["valor_cuota"]), reverse=True)
+        total = len(enriched)
+        return {
+            "fondo": fondo_norm,
+            "afp": afp_norm or "TODAS",
+            "total": total,
+            "anios_disponibles": anios_disp,
+            "afps_disponibles": afps_disp,
+            "registros": enriched[:limit]
+        }

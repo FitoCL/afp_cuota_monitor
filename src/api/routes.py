@@ -373,3 +373,17 @@ def exportar_historial_xlsx(
             "Cache-Control": "no-store, no-cache, must-revalidate"
         }
     )
+
+
+@router.get("/cuotas/historial")
+def historial_cuotas_tabla(
+    fondo: str = Query(default="A", pattern="^[A-E]$"),
+    afp: Optional[str] = Query(default=None),
+    anio: Optional[int] = Query(default=None, ge=2020, le=2030),
+    mes: Optional[int] = Query(default=None, ge=1, le=12),
+    dia: Optional[int] = Query(default=None, ge=1, le=31),
+    limit: int = Query(default=300, ge=10, le=2000)
+) -> Dict[str, Any]:
+    """Devuelve la tabla histórica de valores cuota por AFP y Fondo desde la BD local."""
+    from src.repository import get_historial_cuotas_tabla
+    return get_historial_cuotas_tabla(fondo=fondo, afp=afp, anio=anio, mes=mes, dia=dia, limit=limit)
