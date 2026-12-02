@@ -880,15 +880,23 @@ function renderizarTabPredictivo(simData, facData) {
       if (!f) return;
       const sign = f.var_1d_pct > 0 ? '+' : '';
       const cls = f.var_1d_pct > 0 ? 'pos' : (f.var_1d_pct < 0 ? 'neg' : 'neutral');
+      const valCls = k === 'USDCLP' ? 'mf-val-fx' : 'mf-val-highlight';
+      const valDisplay = k === 'USDCLP' ? `$${Number(f.precio).toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} CLP` : f.precio;
       const row = document.createElement('div');
-      row.className = 'market-factor-row';
+      row.className = 'market-factor-row clickable';
+      row.title = 'Clic para ver gráfico de evolución y exportar';
       row.innerHTML = `
         <div>
           <span class="mf-name">${f.nombre}</span>
-          <span class="mf-price">${f.precio} · ${formatFechaCL(f.fecha)}</span>
+          <span class="mf-price"><span class="${valCls}">${valDisplay}</span> <span class="mf-date-sub">· ${formatFechaCL(f.fecha)}</span></span>
         </div>
         <div class="mf-var ${cls}">${sign}${f.var_1d_pct.toFixed(2)}%</div>
       `;
+      row.addEventListener('click', () => {
+        if (typeof window.abrirGraficoFactor === 'function') {
+          window.abrirGraficoFactor(k, f);
+        }
+      });
       listContainer.appendChild(row);
     });
   }
@@ -2178,6 +2186,115 @@ function verificarNotificacion1830() {
       const params = new URLSearchParams();
       if (selFondo && selFondo.value) params.set('fondo', selFondo.value);
       window.location.href = `/api/simulador/registro/export?${params.toString()}`;
+    });
+  }
+})();
+
+
+// ================================================================
+// MODAL GRÁFICO DE EVOLUCIÓN DE INDICADORES DE MERCADO
+// ================================================================
+(function initFactorChartModal() {
+  const modal = document.getElementById('modal-factor-chart');
+  const btnClose = document.getElementById('btn-close-factor-chart');
+  const btnExport = document.getElementById('btn-export-factor-xlsx');
+  const titleEl = document.getElementById('modal-fc-title');
+  const subEl = document.getElementById('modal-fc-subtitle');
+  const valEl = document.getElementById('fc-val-actual');
+  const v1El = document.getElementById('fc-var-1d');
+  const v5El = document.getElementById('fc-var-5d');
+  const fechaEl = document.getElementById('fc-fecha');
+  const canvas = document.getElementById('chartFactorEvolucion');
+
+  if (!modal || !canvas) return;
+  let factorChartInst = null;
+  let activeFactorKey = null;
+
+  window.abrirGraficoFactor = function(key, factorObj) {
+    activeFactorKey = key;
+    if (titleEl) titleEl.textContent = factorObj.nombre || key;
+    if (subEl) subEl.textContent = `Símbolo: ${factorObj.symbol || key} · Evolución últimos ${(factorObj.fechas || []).length} cierres`;
+    if (valEl) {
+      valEl.textContent = key === 'USDCLP'
+        ? `$${Number(factorObj.precio).toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} CLP`
+        : factorObj.precio;
+    }
+    const fmtVar = (v) => {
+      if (v === null || v === undefined) return '--';
+      return `${v > 0 ? '+' : ''}${Number(v).toFixed(2)}%`;
+    };
+    if (v1El) {
+      v1El.textContent = fmtVar(factorObj.var_1d_pct);
+      v1El.className = `hist-sum-val ${factorObj.var_1d_pct >= 0 ? 'pos' : 'neg'}`;
+    }
+    if (v5El) {
+      v5El.textContent = fmtVar(factorObj.var_5d_pct);
+      v5El.className = `hist-sum-val ${factorObj.var_5d_pct >= 0 ? 'pos' : 'neg'}`;
+    }
+    if (fechaEl) fechaEl.textContent = formatFechaCL(factorObj.fecha);
+
+    const labels = (factorObj.fechas || []).map(formatFechaCL);
+    const values = factorObj.closes || [];
+    const colorLine = key === 'USDCLP' ? '#fbbf24' : '#38bdf8';
+
+    if (factorChartInst) {
+      factorChartInst.destroy();
+      factorChartInst = null;
+    }
+
+    factorChartInst = new Chart(canvas.getContext('2d'), {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [{
+          label: factorObj.nombre || key,
+          data: values,
+          borderColor: colorLine,
+          backgroundColor: key === 'USDCLP' ? 'rgba(251, 191, 36, 0.14)' : 'rgba(56, 189, 248, 0.14)',
+          borderWidth: 2,
+          pointRadius: 2.5,
+          pointHoverRadius: 5,
+          fill: true,
+          tension: 0.25
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#0f172a',
+            borderColor: 'rgba(148, 163, 184, 0.25)',
+            borderWidth: 1
+          }
+        },
+        scales: {
+          x: {
+            ticks: { color: '#94a3b8', font: { size: 10 }, maxTicksLimit: 8 },
+            grid: { color: 'rgba(148, 163, 184, 0.08)' }
+          },
+          y: {
+            ticks: { color: '#94a3b8', font: { size: 10 } },
+            grid: { color: 'rgba(148, 163, 184, 0.08)' }
+          }
+        }
+      }
+    });
+
+    modal.classList.remove('hidden');
+  };
+
+  if (btnClose) {
+    btnClose.addEventListener('click', () => modal.classList.add('hidden'));
+  }
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) modal.classList.add('hidden');
+  });
+  if (btnExport) {
+    btnExport.addEventListener('click', () => {
+      if (!activeFactorKey) return;
+      window.location.href = `/api/mercado/factor/${encodeURIComponent(activeFactorKey)}/export`;
     });
   }
 })();

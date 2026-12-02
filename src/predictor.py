@@ -104,8 +104,8 @@ def _fetch_yahoo_series(symbol: str, range_str: str = "1mo") -> Optional[Dict[st
             "var_1d_pct": round(var_1d, 3),
             "var_5d_pct": round(var_5d, 3),
             "fecha": datetime.fromtimestamp(last_ts, tz).strftime("%Y-%m-%d"),
-            "closes": [round(x[1], 4) for x in valid[-15:]],
-            "fechas": [datetime.fromtimestamp(x[0], tz).strftime("%Y-%m-%d") for x in valid[-15:]]
+            "closes": [round(x[1], 4) for x in valid[-30:]],
+            "fechas": [datetime.fromtimestamp(x[0], tz).strftime("%Y-%m-%d") for x in valid[-30:]]
         }
     except Exception as e:
         logger.warning(f"No se pudo obtener {symbol}: {e}")
@@ -148,13 +148,23 @@ def get_factores_mercado_en_vivo(force_refresh: bool = False) -> Dict[str, Any]:
         ech_1d = resultados["ECH"]["var_1d_pct"] / 100.0
         fx_1d = resultados["USDCLP"]["var_1d_pct"] / 100.0
         ech_clp_1d = ((1 + ech_1d) * (1 + fx_1d) - 1) * 100.0
+        fx_map = dict(zip(resultados["USDCLP"].get("fechas", []), resultados["USDCLP"].get("closes", [])))
+        last_fx = resultados["USDCLP"]["precio"]
+        chile_fechas = []
+        chile_closes = []
+        for f_d, c_ech in zip(resultados["ECH"].get("fechas", []), resultados["ECH"].get("closes", [])):
+            fx_v = fx_map.get(f_d, last_fx)
+            chile_fechas.append(f_d)
+            chile_closes.append(round(c_ech * fx_v, 2))
         resultados["CHILE_CLP"] = {
             "nombre": "Bolsa Local Proxy (CLP)",
             "symbol": "ECH*CLP",
             "precio": round(resultados["ECH"]["precio"] * resultados["USDCLP"]["precio"], 2),
             "var_1d_pct": round(ech_clp_1d, 3),
             "var_5d_pct": round(resultados["ECH"]["var_5d_pct"] + resultados["USDCLP"]["var_5d_pct"], 3),
-            "fecha": resultados["ECH"]["fecha"]
+            "fecha": resultados["ECH"]["fecha"],
+            "fechas": chile_fechas,
+            "closes": chile_closes
         }
 
     payload = {

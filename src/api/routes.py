@@ -510,3 +510,63 @@ def exportar_registro_predicciones_xlsx(
             "Cache-Control": "no-store"
         }
     )
+
+
+@router.get("/mercado/factor/{factor_key}/export")
+def exportar_factor_mercado_xlsx(factor_key: str):
+    """Exporta a Excel (.xlsx) la serie histórica reciente de un indicador externo."""
+    from io import BytesIO
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+
+    key_norm = factor_key.strip().upper()
+    data = get_factores_mercado_en_vivo(force_refresh=False)
+    factor = (data.get("factores") or {}).get(key_norm)
+    if not factor:
+        raise HTTPException(status_code=404, detail=f"Indicador '{factor_key}' no encontrado")
+
+    fechas = factor.get("fechas") or []
+    closes = factor.get("closes") or []
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = key_norm[:31]
+
+    headers = ["Fecha", "Indicador", "Símbolo", "Valor", "Var. Día (%)"]
+    ws.append(headers)
+    header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(row=1, column=col_idx)
+        c.fill = header_fill
+        c.font = header_font
+        c.alignment = Alignment(horizontal="center")
+
+    prev_val = None
+    rows_out = []
+    for f_iso, val in zip(fechas, closes):
+        var_pct = round(((val - prev_val) / prev_val) * 100, 3) if (prev_val and prev_val > 0) else None
+        parts = f_iso.split("-")
+        fecha_cl = f"{parts[2]}-{parts[1]}-{parts[0]}" if len(parts) == 3 else f_iso
+        rows_out.append([fecha_cl, factor.get("nombre", key_norm), factor.get("symbol", key_norm), val, var_pct])
+        prev_val = val
+
+    for row in reversed(rows_out):
+        ws.append(row)
+
+    for col in ws.columns:
+        max_len = max(len(str(cell.value or "")) for cell in col)
+        ws.column_dimensions[col[0].column_letter].width = max(max_len + 3, 12)
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="indicador_{key_norm.lower()}.xlsx"',
+            "Cache-Control": "no-store"
+        }
+    )

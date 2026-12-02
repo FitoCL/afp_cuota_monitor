@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
   
   <!-- Estilos Obsidian HUD -->
-  <link rel="stylesheet" href="/static/css/style.css?v=1.0.4">
+  <link rel="stylesheet" href="/static/css/style.css?v=1.0.5">
 
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -453,13 +453,13 @@
 
       <!-- TAB 2: MONITOR PREDICTIVO Y SEÑAL DE RIESGO EN VIVO -->
       <div id="tab-predictor" class="tab-content" role="tabpanel">
-        <div class="tab-header">
-          <h3>Monitor Predictivo (Nowcast)</h3>
-          <div style="display:flex; align-items:center; gap:6px;">
-            <button id="btn-hist-nowcast" class="btn-hud-history btn-chart-hist" type="button" title="Ver historial diario de predicciones Nowcast guardadas en BD">
+        <div class="tab-header predictor-tab-header">
+          <h3 title="Monitor Predictivo (Nowcast)">Monitor Predictivo</h3>
+          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+            <button id="btn-hist-nowcast" class="btn-hud-history btn-chart-hist btn-compact-hist" type="button" title="Ver historial diario de predicciones Nowcast guardadas en BD">
               <i class="fa-solid fa-clock-rotate-left"></i> Historial
             </button>
-            <span class="badge badge-accent" id="predictor-badge-fondo">Fondo A</span>
+            <span class="badge badge-accent" id="predictor-badge-fondo" style="white-space:nowrap;">Fondo A</span>
           </div>
         </div>
         <div class="predictor-sidebar-body" id="predictor-sidebar-body">
@@ -937,10 +937,57 @@
     </div>
   </div>
 
+  <!-- MODAL EVOLUCIÓN DE INDICADOR DE MERCADO -->
+  <div id="modal-factor-chart" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-fc-title">
+    <div class="modal-card modal-sim-wide">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="kpi-icon cyan" style="width: 32px; height: 32px; font-size: 0.9rem;">
+            <i class="fa-solid fa-chart-area"></i>
+          </div>
+          <div>
+            <h3 id="modal-fc-title">Evolución del Indicador</h3>
+            <span class="modal-subtitle" id="modal-fc-subtitle">Serie histórica reciente de mercado (Yahoo Finance)</span>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button id="btn-export-factor-xlsx" class="btn-excel-export" type="button" title="Exportar evolución del indicador a Excel (.xlsx)">
+            <i class="fa-solid fa-file-excel"></i>
+            <span>Exportar .xlsx</span>
+          </button>
+          <button class="btn-close-modal" id="btn-close-factor-chart" type="button" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="hist-summary-strip" style="margin-bottom:12px;">
+          <div class="hist-sum-box">
+            <span class="hist-sum-label">Valor Actual</span>
+            <span class="hist-sum-val" id="fc-val-actual" style="color:#38bdf8;">--</span>
+          </div>
+          <div class="hist-sum-box">
+            <span class="hist-sum-label">Var. 1 Día</span>
+            <span class="hist-sum-val" id="fc-var-1d">--</span>
+          </div>
+          <div class="hist-sum-box">
+            <span class="hist-sum-label">Var. 5 Días</span>
+            <span class="hist-sum-val" id="fc-var-5d">--</span>
+          </div>
+          <div class="hist-sum-box">
+            <span class="hist-sum-label">Último Cierre</span>
+            <span class="hist-sum-val" id="fc-fecha">--</span>
+          </div>
+        </div>
+        <div style="height: 290px; width: 100%; position: relative;">
+          <canvas id="chartFactorEvolucion"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- TOAST NOTIFICACIÓN -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- SCRIPT CLIENTE HUD -->
-  <script src="/static/js/app.js?v=1.0.6"></script>
+  <script src="/static/js/app.js?v=1.0.7"></script>
 </body>
 </html>

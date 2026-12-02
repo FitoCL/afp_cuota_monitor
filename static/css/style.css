@@ -1908,3 +1908,40 @@ html, body {
   flex-shrink: 0;
   transition: background 0.2s, border-color 0.2s;
 }
+
+
+.predictor-tab-header {
+  gap: 6px;
+}
+.predictor-tab-header h3 {
+  font-size: 0.76rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.btn-compact-hist {
+  padding: 4px 8px;
+  font-size: 0.68rem;
+}
+.market-factor-row.clickable {
+  cursor: pointer;
+  transition: border-color 0.2s, background-color 0.2s, transform 0.15s;
+}
+.market-factor-row.clickable:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  background-color: rgba(30, 41, 59, 0.9);
+}
+.mf-val-highlight {
+  color: #7dd3fc;
+  font-weight: 700;
+  font-size: 0.74rem;
+}
+.mf-val-fx {
+  color: #fbbf24;
+  font-weight: 700;
+  font-size: 0.75rem;
+}
+.mf-date-sub {
+  color: var(--text-muted);
+  font-size: 0.66rem;
+}
