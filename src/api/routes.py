@@ -387,3 +387,67 @@ def historial_cuotas_tabla(
     """Devuelve la tabla histórica de valores cuota por AFP y Fondo desde la BD local."""
     from src.repository import get_historial_cuotas_tabla
     return get_historial_cuotas_tabla(fondo=fondo, afp=afp, anio=anio, mes=mes, dia=dia, limit=limit)
+
+
+@router.get("/cuotas/historial/export")
+def exportar_historial_cuotas_xlsx(
+    fondo: str = Query(default="A", pattern="^[A-E]$"),
+    afp: Optional[str] = Query(default=None),
+    anio: Optional[int] = Query(default=None, ge=2020, le=2030),
+    mes: Optional[int] = Query(default=None, ge=1, le=12)
+):
+    """Exporta a Excel (.xlsx) el historial de valores cuota según los filtros activos."""
+    from io import BytesIO
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from src.repository import get_historial_cuotas_tabla
+
+    data = get_historial_cuotas_tabla(fondo=fondo, afp=afp, anio=anio, mes=mes, limit=50000)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = f"Cuotas Fondo {data['fondo']}"
+
+    headers = ["Fecha", "Fondo", "AFP", "Valor Cuota (CLP)", "Var. Día (%)", "Patrimonio (CLP)", "Estado"]
+    ws.append(headers)
+
+    header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(row=1, column=col_idx)
+        c.fill = header_fill
+        c.font = header_font
+        c.alignment = Alignment(horizontal="center")
+
+    for r in data["registros"]:
+        parts = r["fecha"].split("-")
+        fecha_cl = f"{parts[2]}-{parts[1]}-{parts[0]}" if len(parts) == 3 else r["fecha"]
+        estado = "PROVISORIO" if r["es_provisorio"] else "CONFIRMADO"
+        ws.append([
+            fecha_cl,
+            f"Fondo {r['fondo']}",
+            r["afp"],
+            r["valor_cuota"],
+            r["var_dia_pct"],
+            r["patrimonio"],
+            estado
+        ])
+
+    for col in ws.columns:
+        max_len = max(len(str(cell.value or "")) for cell in col)
+        ws.column_dimensions[col[0].column_letter].width = max(max_len + 3, 12)
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    afp_tag = (data["afp"] or "TODAS").lower()
+    filename = f"afp_cuotas_fondo_{data['fondo']}_{afp_tag}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store"
+        }
+    )

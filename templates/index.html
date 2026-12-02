@@ -818,7 +818,13 @@
             <span class="modal-subtitle">Evolución diaria almacenada en BD SQLite local (excluye fines de semana)</span>
           </div>
         </div>
-        <button class="btn-close-modal" id="btn-close-hist-cuotas" type="button" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button id="btn-export-hc-xlsx" class="btn-excel-export" type="button" title="Descargar historial filtrado en Excel (.xlsx)">
+            <i class="fa-solid fa-file-excel"></i>
+            <span>Exportar .xlsx</span>
+          </button>
+          <button class="btn-close-modal" id="btn-close-hist-cuotas" type="button" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+        </div>
       </div>
       <div class="modal-body">
         <div class="hist-controls-bar" style="margin-bottom:10px;">
@@ -877,6 +883,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- SCRIPT CLIENTE HUD -->
-  <script src="/static/js/app.js?v=1.0.2"></script>
+  <script src="/static/js/app.js?v=1.0.3"></script>
 </body>
 </html>

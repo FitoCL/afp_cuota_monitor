@@ -2093,4 +2093,16 @@ function verificarNotificacion1830() {
   [selFondo, selAfp, selAnio, selMes].forEach(el => {
     if (el) el.addEventListener('change', cargarTabla);
   });
+
+  const btnExport = document.getElementById('btn-export-hc-xlsx');
+  if (btnExport) {
+    btnExport.addEventListener('click', () => {
+      const params = new URLSearchParams();
+      params.set('fondo', selFondo.value || 'A');
+      if (selAfp.value && selAfp.value !== 'TODAS') params.set('afp', selAfp.value);
+      if (selAnio.value) params.set('anio', selAnio.value);
+      if (selMes.value) params.set('mes', selMes.value);
+      window.location.href = `/api/cuotas/historial/export?${params.toString()}`;
+    });
+  }
 })();
