@@ -69,27 +69,42 @@ class AutoSyncScheduler:
                 # Si está fuera de la ventana, duerme 60 segundos antes de volver a chequear
                 await asyncio.sleep(60)
 
+    def esta_en_ventana_mercado(self, dt: datetime) -> bool:
+        """
+        Retorna True si es de Lunes a Viernes (weekday 0 a 4)
+        y la hora está entre 08:00 y 18:30 (Chile Continental).
+        """
+        if dt.weekday() > 4:
+            return False
+        hora_minuto = dt.hour * 60 + dt.minute
+        # 08:00 = 480 minutos, 18:30 = 1110 minutos
+        return 480 <= hora_minuto <= 1110
+
     async def _market_loop(self):
-        """Sincroniza automáticamente los factores externos de mercado cada 60 segundos."""
+        """Sincroniza automáticamente los factores externos de mercado cada 60 segundos entre 08:00 y 18:30 Lun-Vie."""
         while self._running:
-            try:
-                loop = asyncio.get_running_loop()
-                data = await loop.run_in_executor(None, get_factores_mercado_en_vivo, True)
-                self.last_market_sync = datetime.now(CHILE_TZ)
-                count = len(data.get("factores", {}))
-                self.last_market_status = f"Actualizado ({count} indicadores)"
-                # Guardar registro diario de predicción Nowcast en SQLite para los 5 fondos
-                fecha_hoy_cl = self.last_market_sync.strftime("%Y-%m-%d")
-                for f in FONDOS:
-                    try:
-                        nc = estimar_nowcast_fondo(f, data)
-                        await loop.run_in_executor(None, guardar_prediccion_nowcast, fecha_hoy_cl, nc, data)
-                    except Exception:
-                        pass
-                logger.debug(f"Factores externos sincronizados: {count}")
-            except Exception as e:
-                self.last_market_status = f"Error: {e}"
-                logger.warning(f"Error en sincronización de mercado: {e}")
+            ahora = datetime.now(CHILE_TZ)
+            if self.esta_en_ventana_mercado(ahora):
+                try:
+                    loop = asyncio.get_running_loop()
+                    data = await loop.run_in_executor(None, get_factores_mercado_en_vivo, True)
+                    self.last_market_sync = datetime.now(CHILE_TZ)
+                    count = len(data.get("factores", {}))
+                    self.last_market_status = f"Actualizado ({count} indicadores)"
+                    # Guardar registro diario de predicción Nowcast en SQLite para los 5 fondos
+                    fecha_hoy_cl = self.last_market_sync.strftime("%Y-%m-%d")
+                    for f in FONDOS:
+                        try:
+                            nc = estimar_nowcast_fondo(f, data)
+                            await loop.run_in_executor(None, guardar_prediccion_nowcast, fecha_hoy_cl, nc, data)
+                        except Exception:
+                            pass
+                    logger.debug(f"Factores externos sincronizados: {count}")
+                except Exception as e:
+                    self.last_market_status = f"Error: {e}"
+                    logger.warning(f"Error en sincronización de mercado: {e}")
+            else:
+                self.last_market_status = "En espera (ventana 08:00 - 18:30 Lun-Vie)"
             await asyncio.sleep(MARKET_SYNC_INTERVAL_SECONDS)
 
     def start(self):
