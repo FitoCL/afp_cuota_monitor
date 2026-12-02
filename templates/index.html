@@ -895,7 +895,13 @@
             <span class="modal-subtitle">Registro diario al cierre guardado en BD SQLite local</span>
           </div>
         </div>
-        <button class="btn-close-modal" id="btn-close-hist-nowcast" type="button" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button id="btn-export-hn-xlsx" class="btn-excel-export" type="button" title="Descargar historial de predicciones en Excel (.xlsx)">
+            <i class="fa-solid fa-file-excel"></i>
+            <span>Exportar .xlsx</span>
+          </button>
+          <button class="btn-close-modal" id="btn-close-hist-nowcast" type="button" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+        </div>
       </div>
       <div class="modal-body">
         <div class="hist-controls-bar" style="margin-bottom:10px;">
@@ -918,9 +924,9 @@
                 <th>Fecha</th>
                 <th>Fondo</th>
                 <th class="text-right">Nowcast (%)</th>
-                <th>Señal / Sesgo</th>
-                <th class="text-right">RV Global</th>
-                <th class="text-right">Bolsa Local</th>
+                <th>Señal</th>
+                <th class="text-right">ACWI</th>
+                <th class="text-right">S&amp;P 500</th>
                 <th class="text-right">USD/CLP</th>
               </tr>
             </thead>
@@ -935,6 +941,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- SCRIPT CLIENTE HUD -->
-  <script src="/static/js/app.js?v=1.0.5"></script>
+  <script src="/static/js/app.js?v=1.0.6"></script>
 </body>
 </html>

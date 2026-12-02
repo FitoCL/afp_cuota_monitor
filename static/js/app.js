@@ -2134,20 +2134,20 @@ function verificarNotificacion1830() {
       }
 
       tbody.innerHTML = regs.map(r => {
-        const nc = Number(r.nowcast_pct || 0);
+        const nc = Number(r.retorno_estimado_pct || 0);
         const ncTxt = `${nc > 0 ? '+' : ''}${nc.toFixed(2)}%`;
         const ncCls = nc > 0 ? 'pos' : (nc < 0 ? 'neg' : '');
-        const rv = r.rv_global_pct !== null && r.rv_global_pct !== undefined ? `${r.rv_global_pct > 0 ? '+' : ''}${Number(r.rv_global_pct).toFixed(2)}%` : '--';
-        const bl = r.bolsa_local_pct !== null && r.bolsa_local_pct !== undefined ? `${r.bolsa_local_pct > 0 ? '+' : ''}${Number(r.bolsa_local_pct).toFixed(2)}%` : '--';
-        const usd = r.usd_clp_pct !== null && r.usd_clp_pct !== undefined ? `${r.usd_clp_pct > 0 ? '+' : ''}${Number(r.usd_clp_pct).toFixed(2)}%` : '--';
+        const acwi = r.acwi_pct !== null && r.acwi_pct !== undefined ? `${r.acwi_pct > 0 ? '+' : ''}${Number(r.acwi_pct).toFixed(2)}%` : '--';
+        const sp5 = r.sp500_pct !== null && r.sp500_pct !== undefined ? `${r.sp500_pct > 0 ? '+' : ''}${Number(r.sp500_pct).toFixed(2)}%` : '--';
+        const usd = r.usdclp_pct !== null && r.usdclp_pct !== undefined ? `${r.usdclp_pct > 0 ? '+' : ''}${Number(r.usdclp_pct).toFixed(2)}%` : '--';
         return `
           <tr>
-            <td>${formatFechaCL(r.fecha)}</td>
+            <td>${formatFechaCL(r.fecha_prediccion)}</td>
             <td>Fondo ${r.fondo}</td>
             <td class="text-right ${ncCls}"><strong>${ncTxt}</strong></td>
-            <td>${r.sesgo || r.etiqueta || '--'}</td>
-            <td class="text-right">${rv}</td>
-            <td class="text-right">${bl}</td>
+            <td>${r.senal || '--'}</td>
+            <td class="text-right">${acwi}</td>
+            <td class="text-right">${sp5}</td>
             <td class="text-right">${usd}</td>
           </tr>
         `;
@@ -2171,4 +2171,13 @@ function verificarNotificacion1830() {
   });
 
   if (selFondo) selFondo.addEventListener('change', cargarTabla);
+
+  const btnExportHn = document.getElementById('btn-export-hn-xlsx');
+  if (btnExportHn) {
+    btnExportHn.addEventListener('click', () => {
+      const params = new URLSearchParams();
+      if (selFondo && selFondo.value) params.set('fondo', selFondo.value);
+      window.location.href = `/api/simulador/registro/export?${params.toString()}`;
+    });
+  }
 })();

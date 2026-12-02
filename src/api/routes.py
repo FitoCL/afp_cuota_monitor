@@ -448,3 +448,65 @@ def exportar_historial_cuotas_xlsx(
             "Cache-Control": "no-store"
         }
     )
+
+
+@router.get("/simulador/registro/export")
+def exportar_registro_predicciones_xlsx(
+    fondo: Optional[str] = Query(default=None, description="Filtrar por fondo (A-E)")
+):
+    """Exporta a Excel (.xlsx) el historial de predicciones Nowcast según filtro."""
+    from io import BytesIO
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+
+    if fondo and fondo.upper() not in FONDOS:
+        raise HTTPException(status_code=400, detail=f"Fondo inválido: {fondo}. Debe ser A, B, C, D o E")
+
+    registros = get_registro_predicciones(fondo=fondo, limite=365)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Historial Nowcast"
+
+    headers = ["Fecha", "Fondo", "Nowcast (%)", "Señal", "ACWI (%)", "S&P 500 (%)", "USD/CLP (%)"]
+    ws.append(headers)
+
+    header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(row=1, column=col_idx)
+        c.fill = header_fill
+        c.font = header_font
+        c.alignment = Alignment(horizontal="center")
+
+    for r in registros:
+        f_iso = r.get("fecha_prediccion") or ""
+        parts = f_iso.split("-")
+        fecha_cl = f"{parts[2]}-{parts[1]}-{parts[0]}" if len(parts) == 3 else f_iso
+        ws.append([
+            fecha_cl,
+            f"Fondo {r.get('fondo')}",
+            r.get("retorno_estimado_pct"),
+            r.get("senal") or "--",
+            r.get("acwi_pct"),
+            r.get("sp500_pct"),
+            r.get("usdclp_pct")
+        ])
+
+    for col in ws.columns:
+        max_len = max(len(str(cell.value or "")) for cell in col)
+        ws.column_dimensions[col[0].column_letter].width = max(max_len + 3, 12)
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    tag = (fondo or "todos").lower()
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="afp_nowcast_historial_{tag}.xlsx"',
+            "Cache-Control": "no-store"
+        }
+    )
