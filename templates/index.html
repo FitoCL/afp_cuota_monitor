@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
   
   <!-- Estilos Obsidian HUD -->
-  <link rel="stylesheet" href="/static/css/style.css?v=1.0.3">
+  <link rel="stylesheet" href="/static/css/style.css?v=1.0.4">
 
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -232,13 +232,15 @@
         <!-- Gráfico Principal de Evolución -->
         <div class="chart-panel-card">
           <div class="chart-header">
-            <div class="chart-title-wrap">
-              <i class="fa-solid fa-chart-line"></i>
-              <div>
-                <h2 id="chart-main-title">Evolución Histórica de Valor Cuota (CLP)</h2>
-                <span class="chart-subtitle" id="chart-main-subtitle">Serie cronológica de las 7 administradoras para el periodo seleccionado</span>
+            <div class="chart-header-top">
+              <div class="chart-title-wrap">
+                <i class="fa-solid fa-chart-line"></i>
+                <div>
+                  <h2 id="chart-main-title">Evolución Histórica de Valor Cuota (CLP)</h2>
+                  <span class="chart-subtitle" id="chart-main-subtitle">Serie cronológica de las 7 administradoras para el periodo seleccionado</span>
+                </div>
               </div>
-              <button id="btn-hist-cuotas" class="btn-hud btn-hud-history" title="Ver registro histórico de valores cuota por AFP y Fondo" style="margin-left: auto;">
+              <button id="btn-hist-cuotas" class="btn-hud-history btn-chart-hist" type="button" title="Ver registro histórico de valores cuota por AFP y Fondo">
                 <i class="fa-solid fa-table-list"></i> Historial
               </button>
             </div>
