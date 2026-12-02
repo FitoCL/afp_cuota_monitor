@@ -2053,17 +2053,17 @@ function verificarNotificacion1830() {
         const varCls = varPct > 0 ? 'pos' : (varPct < 0 ? 'neg' : '');
         const patMM = r.patrimonio ? `$${Math.round(r.patrimonio / 1e6).toLocaleString('es-CL')}` : '--';
         const estadoHtml = r.es_provisorio
-          ? '<span class="badge-prov">PROVISORIO</span>'
-          : '<span class="badge-conf">CONFIRMADO</span>';
+          ? '<span class="hist-badge-prov">PROVISORIO</span>'
+          : '<span class="hist-badge-conf">CONFIRMADO</span>';
         return `
           <tr>
             <td>${formatFechaCL(r.fecha)}</td>
             <td>Fondo ${r.fondo}</td>
             <td><strong>${r.afp}</strong></td>
-            <td>${formatCLP(r.valor_cuota)}</td>
-            <td class="${varCls}">${varTxt}</td>
-            <td>${patMM}</td>
-            <td>${estadoHtml}</td>
+            <td class="text-right">${formatCLP(r.valor_cuota)}</td>
+            <td class="text-right ${varCls}">${varTxt}</td>
+            <td class="text-right">${patMM}</td>
+            <td class="text-center">${estadoHtml}</td>
           </tr>
         `;
       }).join('');
@@ -2074,22 +2074,19 @@ function verificarNotificacion1830() {
 
   btnOpen.addEventListener('click', () => {
     if (typeof currentFondo !== 'undefined' && selFondo) selFondo.value = currentFondo;
-    modal.classList.add('open');
-    modal.setAttribute('aria-hidden', 'false');
+    modal.classList.remove('hidden');
     cargarTabla();
   });
 
   if (btnClose) {
     btnClose.addEventListener('click', () => {
-      modal.classList.remove('open');
-      modal.setAttribute('aria-hidden', 'true');
+      modal.classList.add('hidden');
     });
   }
 
   modal.addEventListener('click', (e) => {
     if (e.target === modal) {
-      modal.classList.remove('open');
-      modal.setAttribute('aria-hidden', 'true');
+      modal.classList.add('hidden');
     }
   });
 

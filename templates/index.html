@@ -804,60 +804,64 @@
   </div>
 
   <!-- MODAL HISTORIAL DE VALORES CUOTA (POR AFP Y FONDO) -->
-  <div class="modal-overlay" id="modal-hist-cuotas" aria-hidden="true">
-    <div class="modal-hud-card modal-hist-card">
-      <div class="modal-hud-header">
-        <div class="modal-title-wrap">
-          <i class="fa-solid fa-table-list" style="color: var(--accent-cyan);"></i>
+  <div id="modal-hist-cuotas" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-hc-title">
+    <div class="modal-card modal-sim-wide">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="kpi-icon cyan" style="width: 32px; height: 32px; font-size: 0.9rem;">
+            <i class="fa-solid fa-table-list"></i>
+          </div>
           <div>
-            <h2>Registro Histórico de Valor Cuota por AFP</h2>
+            <h3 id="modal-hc-title">Registro Histórico de Valor Cuota por AFP</h3>
             <span class="modal-subtitle">Evolución diaria almacenada en BD SQLite local (excluye fines de semana)</span>
           </div>
         </div>
-        <button class="btn-modal-close" id="btn-close-hist-cuotas" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+        <button class="btn-close-modal" id="btn-close-hist-cuotas" type="button" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>
       </div>
-      <div class="modal-hud-body">
-        <div class="hist-filters-row" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-          <select id="hc-fondo" class="form-select-hud">
-            <option value="A">Fondo A</option>
-            <option value="B">Fondo B</option>
-            <option value="C">Fondo C</option>
-            <option value="D">Fondo D</option>
-            <option value="E">Fondo E</option>
-          </select>
-          <select id="hc-afp" class="form-select-hud">
-            <option value="TODAS">AFP: Todas</option>
-            <option value="CAPITAL">CAPITAL</option>
-            <option value="CUPRUM">CUPRUM</option>
-            <option value="HABITAT">HABITAT</option>
-            <option value="MODELO">MODELO</option>
-            <option value="PLANVITAL">PLANVITAL</option>
-            <option value="PROVIDA">PROVIDA</option>
-            <option value="UNO">UNO</option>
-          </select>
-          <select id="hc-anio" class="form-select-hud">
-            <option value="">Año: Todos</option>
-          </select>
-          <select id="hc-mes" class="form-select-hud">
-            <option value="">Mes: Todos</option>
-            <option value="1">Enero</option><option value="2">Febrero</option><option value="3">Marzo</option>
-            <option value="4">Abril</option><option value="5">Mayo</option><option value="6">Junio</option>
-            <option value="7">Julio</option><option value="8">Agosto</option><option value="9">Septiembre</option>
-            <option value="10">Octubre</option><option value="11">Noviembre</option><option value="12">Diciembre</option>
-          </select>
-          <span id="hc-total-badge" class="badge-hud" style="margin-left:auto;">-- registros</span>
+      <div class="modal-body">
+        <div class="hist-controls-bar" style="margin-bottom:10px;">
+          <div class="hist-filters-right" style="width:100%; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <select id="hc-fondo" class="form-select-hud">
+              <option value="A">Fondo A</option>
+              <option value="B">Fondo B</option>
+              <option value="C">Fondo C</option>
+              <option value="D">Fondo D</option>
+              <option value="E">Fondo E</option>
+            </select>
+            <select id="hc-afp" class="form-select-hud">
+              <option value="TODAS">AFP: Todas</option>
+              <option value="CAPITAL">CAPITAL</option>
+              <option value="CUPRUM">CUPRUM</option>
+              <option value="HABITAT">HABITAT</option>
+              <option value="MODELO">MODELO</option>
+              <option value="PLANVITAL">PLANVITAL</option>
+              <option value="PROVIDA">PROVIDA</option>
+              <option value="UNO">UNO</option>
+            </select>
+            <select id="hc-anio" class="form-select-hud">
+              <option value="">Año: Todos</option>
+            </select>
+            <select id="hc-mes" class="form-select-hud">
+              <option value="">Mes: Todos</option>
+              <option value="1">Enero</option><option value="2">Febrero</option><option value="3">Marzo</option>
+              <option value="4">Abril</option><option value="5">Mayo</option><option value="6">Junio</option>
+              <option value="7">Julio</option><option value="8">Agosto</option><option value="9">Septiembre</option>
+              <option value="10">Octubre</option><option value="11">Noviembre</option><option value="12">Diciembre</option>
+            </select>
+            <span id="hc-total-badge" class="badge-hud" style="margin-left:auto;">-- registros</span>
+          </div>
         </div>
         <div class="hist-table-wrap">
-          <table class="hist-table">
+          <table class="modal-table hist-table">
             <thead>
               <tr>
                 <th>Fecha</th>
                 <th>Fondo</th>
                 <th>AFP</th>
-                <th>Valor Cuota</th>
-                <th>Var. Día</th>
-                <th>Patrimonio (MM)</th>
-                <th>Estado</th>
+                <th class="text-right">Valor Cuota</th>
+                <th class="text-right">Var. Día</th>
+                <th class="text-right">Patrimonio (MM)</th>
+                <th class="text-center">Estado</th>
               </tr>
             </thead>
             <tbody id="hc-tbody"></tbody>
@@ -871,6 +875,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- SCRIPT CLIENTE HUD -->
-  <script src="/static/js/app.js?v=1.0.1"></script>
+  <script src="/static/js/app.js?v=1.0.2"></script>
 </body>
 </html>
