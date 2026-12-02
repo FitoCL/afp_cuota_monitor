@@ -715,7 +715,7 @@ html, body {
 /* ================================================================ */
 .telemetry-bottom-grid {
   display: grid;
-  grid-template-columns: 260px minmax(220px, 0.9fr) minmax(420px, 1.55fr);
+  grid-template-columns: 295px minmax(220px, 0.9fr) minmax(420px, 1.55fr);
   gap: 10px;
   flex-shrink: 0;
 }
@@ -1464,25 +1464,38 @@ html, body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   background-color: var(--bg-card);
   padding: 6px 9px;
   border-radius: 6px;
   border: 1px solid var(--border-color);
   font-size: 0.74rem;
 }
+.market-factor-row > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
 .mf-name {
   font-weight: 600;
   color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mf-price {
-  font-size: 0.66rem;
+  font-size: 0.68rem;
   color: var(--text-muted);
   font-family: var(--font-mono);
+  white-space: nowrap;
 }
 .mf-var {
   font-family: var(--font-mono);
   font-weight: 700;
   font-size: 0.76rem;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .tech-metrics-grid {

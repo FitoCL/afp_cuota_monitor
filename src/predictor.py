@@ -3,6 +3,7 @@ import time
 import logging
 from datetime import datetime
 from typing import Dict, Any, List, Optional
+from zoneinfo import ZoneInfo
 import requests
 
 from src.database import get_db_connection
@@ -89,15 +90,22 @@ def _fetch_yahoo_series(symbol: str, range_str: str = "1mo") -> Optional[Dict[st
         ref_5d = valid[-6][1] if len(valid) >= 6 else valid[0][1]
         var_5d = ((last_c - ref_5d) / ref_5d) * 100 if ref_5d else 0.0
 
+        meta = res.get("meta", {})
+        tz_name = "America/Santiago" if "CLP" in symbol.upper() else meta.get("exchangeTimezoneName", "America/New_York")
+        try:
+            tz = ZoneInfo(tz_name)
+        except Exception:
+            tz = ZoneInfo("America/Santiago")
+
         return {
             "symbol": symbol,
             "precio": round(last_c, 4),
             "prev_cierre": round(prev_c, 4),
             "var_1d_pct": round(var_1d, 3),
             "var_5d_pct": round(var_5d, 3),
-            "fecha": datetime.fromtimestamp(last_ts).strftime("%Y-%m-%d"),
+            "fecha": datetime.fromtimestamp(last_ts, tz).strftime("%Y-%m-%d"),
             "closes": [round(x[1], 4) for x in valid[-15:]],
-            "fechas": [datetime.fromtimestamp(x[0]).strftime("%Y-%m-%d") for x in valid[-15:]]
+            "fechas": [datetime.fromtimestamp(x[0], tz).strftime("%Y-%m-%d") for x in valid[-15:]]
         }
     except Exception as e:
         logger.warning(f"No se pudo obtener {symbol}: {e}")
@@ -151,7 +159,7 @@ def get_factores_mercado_en_vivo(force_refresh: bool = False) -> Dict[str, Any]:
 
     payload = {
         "fuente": "Yahoo Finance (Proxies de Mercado)",
-        "actualizado_en": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "actualizado_en": datetime.now(ZoneInfo("America/Santiago")).strftime("%Y-%m-%d %H:%M:%S"),
         "factores": resultados
     }
     if resultados:
