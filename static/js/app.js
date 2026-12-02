@@ -255,7 +255,14 @@ function renderizarPanelUltimoValorCuota(resumen) {
 
   container.innerHTML = '';
   const afps = resumen.afps || [];
-  const miAfpActiva = (typeof lastInversionConfig !== 'undefined' && lastInversionConfig && lastInversionConfig.afp)
+  const fondoVista = (resumen.fondo || (typeof currentFondo !== 'undefined' ? currentFondo : 'A')).toUpperCase();
+  const miAfpActiva = (
+    typeof lastInversionConfig !== 'undefined' &&
+    lastInversionConfig &&
+    lastInversionConfig.afp &&
+    lastInversionConfig.fondo &&
+    lastInversionConfig.fondo.toUpperCase() === fondoVista
+  )
     ? lastInversionConfig.afp.toUpperCase()
     : null;
 
@@ -936,7 +943,13 @@ let lastInversionSaldoClp = null;
 let lastInversionConfig = null;
 
 function actualizarResaltadoMiAfp() {
-  const miAfp = (lastInversionConfig && lastInversionConfig.afp) ? lastInversionConfig.afp.toUpperCase() : null;
+  const fondoVista = (typeof currentFondo !== 'undefined' ? currentFondo : 'A').toUpperCase();
+  const miAfp = (
+    lastInversionConfig &&
+    lastInversionConfig.afp &&
+    lastInversionConfig.fondo &&
+    lastInversionConfig.fondo.toUpperCase() === fondoVista
+  ) ? lastInversionConfig.afp.toUpperCase() : null;
   document.querySelectorAll('#latest-values-list .latest-item-row').forEach(row => {
     const afpName = (row.dataset.afp || '').toUpperCase();
     const isMatch = Boolean(miAfp && afpName === miAfp);
