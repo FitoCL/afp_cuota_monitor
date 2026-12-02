@@ -408,7 +408,7 @@ def exportar_historial_cuotas_xlsx(
     ws = wb.active
     ws.title = f"Cuotas Fondo {data['fondo']}"
 
-    headers = ["Fecha", "Fondo", "AFP", "Valor Cuota (CLP)", "Var. Día (%)", "Patrimonio (CLP)", "Estado"]
+    headers = ["Fecha", "Fondo", "AFP", "Valor Cuota (CLP)", "Var. Día (%)"]
     ws.append(headers)
 
     header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
@@ -422,15 +422,12 @@ def exportar_historial_cuotas_xlsx(
     for r in data["registros"]:
         parts = r["fecha"].split("-")
         fecha_cl = f"{parts[2]}-{parts[1]}-{parts[0]}" if len(parts) == 3 else r["fecha"]
-        estado = "PROVISORIO" if r["es_provisorio"] else "CONFIRMADO"
         ws.append([
             fecha_cl,
             f"Fondo {r['fondo']}",
             r["afp"],
             r["valor_cuota"],
-            r["var_dia_pct"],
-            r["patrimonio"],
-            estado
+            r["var_dia_pct"]
         ])
 
     for col in ws.columns:

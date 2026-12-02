@@ -2041,7 +2041,7 @@ function verificarNotificacion1830() {
       }
 
       if (!data.registros || data.registros.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;opacity:0.7;">Sin registros para los filtros seleccionados.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;opacity:0.7;">Sin registros para los filtros seleccionados.</td></tr>';
         return;
       }
 
@@ -2051,10 +2051,6 @@ function verificarNotificacion1830() {
           ? `${varPct > 0 ? '+' : ''}${varPct.toFixed(2)}%`
           : '--';
         const varCls = varPct > 0 ? 'pos' : (varPct < 0 ? 'neg' : '');
-        const patMM = r.patrimonio ? `$${Math.round(r.patrimonio / 1e6).toLocaleString('es-CL')}` : '--';
-        const estadoHtml = r.es_provisorio
-          ? '<span class="hist-badge-prov">PROVISORIO</span>'
-          : '<span class="hist-badge-conf">CONFIRMADO</span>';
         return `
           <tr>
             <td>${formatFechaCL(r.fecha)}</td>
@@ -2062,13 +2058,11 @@ function verificarNotificacion1830() {
             <td><strong>${r.afp}</strong></td>
             <td class="text-right">${formatCLP(r.valor_cuota)}</td>
             <td class="text-right ${varCls}">${varTxt}</td>
-            <td class="text-right">${patMM}</td>
-            <td class="text-center">${estadoHtml}</td>
           </tr>
         `;
       }).join('');
     } catch (e) {
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#ef4444;">Error cargando historial de cuotas.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#ef4444;">Error cargando historial de cuotas.</td></tr>';
     }
   }
 
