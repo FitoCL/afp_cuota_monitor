@@ -2162,10 +2162,13 @@ function verificarNotificacion1830() {
   const modal = document.getElementById('modal-hist-nowcast');
   const btnClose = document.getElementById('btn-close-hist-nowcast');
   const selFondo = document.getElementById('hn-fondo');
+  const selFecha = document.getElementById('hn-fecha');
+  const pillsWrap = document.getElementById('hn-period-pills');
   const tbody = document.getElementById('hn-tbody');
   const totalBadge = document.getElementById('hn-total-badge');
 
   if (!btnOpen || !modal) return;
+  let activeDays = 'all';
 
   async function cargarTabla() {
     if (!tbody) return;
@@ -2176,7 +2179,30 @@ function verificarNotificacion1830() {
     try {
       const res = await fetch(`/api/simulador/registro?${params.toString()}`);
       const data = await res.json();
-      const regs = data.registros || [];
+      let regs = data.registros || [];
+
+      if (selFecha) {
+        const prevVal = selFecha.value;
+        const fechasUnicas = [...new Set(regs.map(r => r.fecha_prediccion).filter(Boolean))];
+        selFecha.innerHTML = '<option value="">Día: Todos</option>';
+        fechasUnicas.forEach(f => {
+          const opt = document.createElement('option');
+          opt.value = f;
+          opt.textContent = formatFechaCL(f);
+          selFecha.appendChild(opt);
+        });
+        if (prevVal && fechasUnicas.includes(prevVal)) selFecha.value = prevVal;
+      }
+
+      if (selFecha && selFecha.value) {
+        regs = regs.filter(r => r.fecha_prediccion === selFecha.value);
+      } else if (activeDays !== 'all') {
+        const nDias = parseInt(activeDays, 10);
+        const cutoff = new Date();
+        cutoff.setDate(cutoff.getDate() - nDias);
+        const cutoffIso = cutoff.toISOString().slice(0, 10);
+        regs = regs.filter(r => (r.fecha_prediccion || '') >= cutoffIso);
+      }
 
       if (totalBadge) totalBadge.textContent = `${regs.length} registros`;
 
@@ -2223,6 +2249,18 @@ function verificarNotificacion1830() {
   });
 
   if (selFondo) selFondo.addEventListener('change', cargarTabla);
+  if (selFecha) selFecha.addEventListener('change', cargarTabla);
+  if (pillsWrap) {
+    pillsWrap.querySelectorAll('.pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        pillsWrap.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeDays = btn.dataset.days || 'all';
+        if (selFecha) selFecha.value = '';
+        cargarTabla();
+      });
+    });
+  }
 
   const btnExportHn = document.getElementById('btn-export-hn-xlsx');
   if (btnExportHn) {

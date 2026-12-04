@@ -905,7 +905,13 @@
       </div>
       <div class="modal-body">
         <div class="hist-controls-bar" style="margin-bottom:10px;">
-          <div class="hist-filters-right" style="width:100%; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <div class="pill-filters" id="hn-period-pills" role="group" aria-label="Segmentadores por días Nowcast">
+            <button type="button" class="pill active" data-days="all">Todos</button>
+            <button type="button" class="pill" data-days="7">7D</button>
+            <button type="button" class="pill" data-days="15">15D</button>
+            <button type="button" class="pill" data-days="30">1M</button>
+          </div>
+          <div class="hist-filters-right" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <select id="hn-fondo" class="form-select-hud">
               <option value="">Fondo: Todos</option>
               <option value="A">Fondo A</option>
@@ -913,6 +919,9 @@
               <option value="C">Fondo C</option>
               <option value="D">Fondo D</option>
               <option value="E">Fondo E</option>
+            </select>
+            <select id="hn-fecha" class="form-select-hud" title="Filtrar por día específico">
+              <option value="">Día: Todos</option>
             </select>
             <span id="hn-total-badge" class="badge-hud" style="margin-left:auto;">-- registros</span>
           </div>
@@ -998,6 +1007,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- SCRIPT CLIENTE HUD -->
-  <script src="/static/js/app.js?v=1.0.10"></script>
+  <script src="/static/js/app.js?v=1.0.11"></script>
 </body>
 </html>
