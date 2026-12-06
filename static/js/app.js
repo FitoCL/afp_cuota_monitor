@@ -745,9 +745,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Carga inicial
-  await cargarDatos(currentFondo);
+  // Carga inicial: heredar fondo configurado en Mi Inversión si existe
   await cargarMiInversion();
+  if (lastInversionConfig && lastInversionConfig.fondo) {
+    currentFondo = lastInversionConfig.fondo;
+  }
+  await cargarDatos(currentFondo);
   await autoRefreshEnVivo();
 
   // Monitoreo continuo en segundo plano mediante Web Worker (no se congela en pestañas inactivas)
