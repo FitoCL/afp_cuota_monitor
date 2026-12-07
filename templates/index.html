@@ -446,11 +446,11 @@
     <!-- PANEL LATERAL HUD (LISTA DE AFPS, SIMULADOR PREDICTIVO Y VARIACIONES) -->
     <aside class="sidebar-panel">
       <div class="panel-tabs" role="tablist">
-        <button class="tab-btn active" type="button" role="tab" data-tab="tab-ranking">
-          <i class="fa-solid fa-ranking-star"></i> Ranking (<span id="count-afps">7</span>)
-        </button>
-        <button class="tab-btn" type="button" role="tab" data-tab="tab-predictor">
+        <button class="tab-btn active" type="button" role="tab" data-tab="tab-predictor">
           <i class="fa-solid fa-shield-halved"></i> Predictivo
+        </button>
+        <button class="tab-btn" type="button" role="tab" data-tab="tab-ranking">
+          <i class="fa-solid fa-ranking-star"></i> Ranking (<span id="count-afps">7</span>)
         </button>
         <button class="tab-btn" type="button" role="tab" data-tab="tab-variaciones">
           <i class="fa-solid fa-bell"></i> Variaciones
@@ -458,7 +458,7 @@
       </div>
 
       <!-- TAB 1: RANKING Y DETALLE POR AFP -->
-      <div id="tab-ranking" class="tab-content active" role="tabpanel">
+      <div id="tab-ranking" class="tab-content" role="tabpanel">
         <div class="tab-header">
           <h3>Rendimiento y Cuotas</h3>
           <span class="badge badge-highlight" id="badge-fecha-ranking">Al día</span>
@@ -469,7 +469,7 @@
       </div>
 
       <!-- TAB 2: MONITOR PREDICTIVO Y SEÑAL DE RIESGO EN VIVO -->
-      <div id="tab-predictor" class="tab-content" role="tabpanel">
+      <div id="tab-predictor" class="tab-content active" role="tabpanel">
         <div class="tab-header predictor-tab-header">
           <h3 title="Monitor Predictivo (Nowcast)">Monitor Predictivo</h3>
           <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
