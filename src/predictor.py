@@ -100,6 +100,360 @@ CACHE_TTL_SECONDS = 55
 _NEWS_CACHE: Dict[str, Any] = {"ts": 0, "data": None}
 NEWS_TTL_SECONDS = 300
 
+_FX_CUTOFF_CACHE: Dict[str, Any] = {"ts": 0, "data": None}
+FX_CUTOFF_TTL_SECONDS = 120
+
+
+def _solve_ridge(X: List[List[float]], y: List[float], alpha: float = 2.0) -> Tuple[List[float], float, float]:
+    """
+    Resuelve Ridge Regression cerrada: w = (X^T X + alpha*I)^-1 X^T y en Python puro.
+    La primera columna de X es intercepto (1.0) y no se penaliza con alpha.
+    Retorna (coeficientes, R2, MAE).
+    """
+    n = len(y)
+    p = len(X[0]) if n > 0 else 0
+    if n < 10 or p == 0:
+        return [0.0] * p, 0.0, 0.0
+
+    # Construir A = X^T X + alpha*I y b = X^T y
+    A = [[0.0] * p for _ in range(p)]
+    b = [0.0] * p
+    for i in range(n):
+        row = X[i]
+        yi = y[i]
+        for j in range(p):
+            b[j] += row[j] * yi
+            for k in range(p):
+                A[j][k] += row[j] * row[k]
+    for j in range(1, p):
+        A[j][j] += alpha
+
+    # Eliminación Gaussiana con pivoteo parcial
+    aug = [A[j][:] + [b[j]] for j in range(p)]
+    for col in range(p):
+        piv = max(range(col, p), key=lambda r: abs(aug[r][col]))
+        aug[col], aug[piv] = aug[piv], aug[col]
+        denom = aug[col][col]
+        if abs(denom) < 1e-12:
+            denom = 1e-12
+        for k in range(col, p + 1):
+            aug[col][k] /= denom
+        for r in range(p):
+            if r != col:
+                factor = aug[r][col]
+                for k in range(col, p + 1):
+                    aug[r][k] -= factor * aug[col][k]
+
+    w = [aug[j][p] for j in range(p)]
+    y_mean = sum(y) / n
+    ss_tot = sum((yi - y_mean) ** 2 for yi in y)
+    preds = [sum(w[j] * X[i][j] for j in range(p)) for i in range(n)]
+    ss_res = sum((y[i] - preds[i]) ** 2 for i in range(n))
+    mae = sum(abs(y[i] - preds[i]) for i in range(n)) / n
+    r2 = 1.0 - (ss_res / ss_tot) if ss_tot > 1e-12 else 0.0
+    return w, round(max(0.0, min(0.99, r2)), 3), round(mae, 3)
+
+
+def obtener_corte_dolar_1330(db_path=None) -> Dict[str, Any]:
+    """
+    Obtiene el Dólar Observado oficial del Banco Central (vía mindicador.cl) y la serie
+    intradía horaria CLP=X para congelar el corte cambiario a las 13:30 hrs (Chile) en el Nowcast T
+    y aislar la deriva cambiaria de la tarde como anticipo preliminar T+1.
+    """
+    now_ts = time.time()
+    if _FX_CUTOFF_CACHE["data"] and (now_ts - _FX_CUTOFF_CACHE["ts"] < FX_CUTOFF_TTL_SECONDS):
+        return _FX_CUTOFF_CACHE["data"]
+
+    ahora_cl = datetime.now(CHILE_TZ)
+    hoy_str = ahora_cl.strftime("%Y-%m-%d")
+    hora_min = ahora_cl.hour * 60 + ahora_cl.minute
+    corte_pasado = (ahora_cl.weekday() < 5) and (hora_min >= 13 * 60 + 30)
+
+    corte_hoy = None
+    cierre_prev = None
+    fuente = "Yahoo Spot"
+    drift_tarde_pct = 0.0
+    valor_spot = None
+
+    # 1. Consultar Dólar Observado oficial (Banco Central vía mindicador.cl)
+    try:
+        r_bc = requests.get("https://mindicador.cl/api/dolar", headers=HEADERS, timeout=4)
+        if r_bc.status_code == 200:
+            serie_bc = r_bc.json().get("serie", [])
+            if len(serie_bc) >= 2:
+                f0 = serie_bc[0]["fecha"][:10]
+                v0 = float(serie_bc[0]["valor"])
+                v1 = float(serie_bc[1]["valor"])
+                if f0 >= hoy_str:
+                    corte_hoy = v0
+                    cierre_prev = v1
+                    fuente = "Banco Central (Dólar Observado)"
+                else:
+                    cierre_prev = v0
+    except Exception:
+        pass
+
+    # 2. Consultar intradía 1h de CLP=X para el corte 13:30 de hoy y spot actual
+    try:
+        r_fx = requests.get("https://query1.finance.yahoo.com/v8/finance/chart/CLP%3DX?range=5d&interval=1h", headers=HEADERS, timeout=5)
+        if r_fx.status_code == 200:
+            res = r_fx.json()["chart"]["result"][0]
+            ts_list = res.get("timestamp", [])
+            cls_list = res["indicators"]["quote"][0].get("close", [])
+            pts = [
+                (datetime.fromtimestamp(ts, CHILE_TZ), float(c))
+                for ts, c in zip(ts_list, cls_list) if c is not None and math.isfinite(c)
+            ]
+            if pts:
+                valor_spot = round(pts[-1][1], 2)
+                # Buscar barra <= 13:35 hrs de hoy
+                if corte_hoy is None:
+                    pts_hoy_pre = [c for dt, c in pts if dt.strftime("%Y-%m-%d") == hoy_str and (dt.hour * 60 + dt.minute) <= 13 * 60 + 35]
+                    if pts_hoy_pre:
+                        corte_hoy = round(pts_hoy_pre[-1], 2)
+                        fuente = "Corte Intradía 13:30 (CLP=X)"
+                    elif not corte_pasado:
+                        corte_hoy = valor_spot
+                        fuente = "Spot Pre-Corte (CLP=X)"
+                if cierre_prev is None:
+                    pts_prev = [c for dt, c in pts if dt.strftime("%Y-%m-%d") < hoy_str]
+                    if pts_prev:
+                        cierre_prev = round(pts_prev[-1], 2)
+    except Exception:
+        pass
+
+    var_corte_pct = None
+    if corte_hoy and cierre_prev and cierre_prev > 0:
+        var_corte_pct = round(((corte_hoy - cierre_prev) / cierre_prev) * 100.0, 3)
+
+    if corte_hoy and valor_spot and corte_pasado and corte_hoy > 0:
+        drift_tarde_pct = round(((valor_spot - corte_hoy) / corte_hoy) * 100.0, 3)
+
+    if corte_hoy:
+        try:
+            kwargs = {"db_path": db_path} if db_path else {}
+            with get_db_connection(**kwargs) as conn:
+                conn.execute("""
+                    INSERT INTO dolar_corte_diario (fecha, valor_corte_1330, valor_cierre_anterior, var_corte_pct, fuente, updated_at)
+                    VALUES (?, ?, ?, ?, ?, datetime('now'))
+                    ON CONFLICT(fecha) DO UPDATE SET
+                        valor_corte_1330 = excluded.valor_corte_1330,
+                        valor_cierre_anterior = COALESCE(excluded.valor_cierre_anterior, dolar_corte_diario.valor_cierre_anterior),
+                        var_corte_pct = COALESCE(excluded.var_corte_pct, dolar_corte_diario.var_corte_pct),
+                        fuente = excluded.fuente,
+                        updated_at = datetime('now');
+                """, (hoy_str, corte_hoy, cierre_prev, var_corte_pct, fuente))
+                conn.commit()
+        except Exception:
+            pass
+
+    res_fx = {
+        "fecha": hoy_str,
+        "corte_1330_activo": corte_pasado,
+        "valor_corte_1330": corte_hoy,
+        "valor_cierre_anterior": cierre_prev,
+        "valor_spot": valor_spot,
+        "var_corte_pct": var_corte_pct,
+        "drift_tarde_pct": drift_tarde_pct,
+        "fuente": fuente
+    }
+    _FX_CUTOFF_CACHE["ts"] = now_ts
+    _FX_CUTOFF_CACHE["data"] = res_fx
+    return res_fx
+
+
+def calibrar_betas_ridge(
+    fondo: str = "A",
+    afp: Optional[str] = None,
+    force: bool = False,
+    db_path=None
+) -> Dict[str, Any]:
+    """
+    Calibra los coeficientes beta reales de sensibilidad de cada Multifondo/AFP mediante
+    Regresión Ridge contra el historial diario guardado en SQLite (últimos ~6 meses),
+    probando alineación temporal óptima (Lag 0 vs Lag 1) para absorber cobertura cambiaria real.
+    """
+    fondo_up = (fondo or "A").upper()
+    afp_key = afp.strip().upper() if (afp and afp.strip().upper() != "PROMEDIO") else "PROMEDIO"
+    perfil = CARTERAS_MULTIFONDOS.get(fondo_up, CARTERAS_MULTIFONDOS["B"])
+
+    # Verificar caché en SQLite (< 6 horas) salvo que force=True
+    kwargs = {"db_path": db_path} if db_path else {}
+    if not force:
+        try:
+            with get_db_connection(**kwargs) as conn:
+                cached = conn.execute(
+                    "SELECT * FROM calibracion_betas WHERE fondo = ? AND afp = ? AND updated_at >= datetime('now', '-6 hours');",
+                    (fondo_up, afp_key)
+                ).fetchone()
+                if cached:
+                    return {
+                        "fondo": fondo_up,
+                        "afp": afp_key,
+                        "modelo": "Ridge SQLite",
+                        "beta_rv_ext": round(cached["beta_rv_ext"], 3),
+                        "beta_rv_nac": round(cached["beta_rv_nac"], 3),
+                        "beta_rf_ext": round(cached["beta_rf_ext"], 3),
+                        "beta_fx": round(cached["beta_fx"], 3),
+                        "r2_score": round(cached["r2_score"], 3),
+                        "mae_pct": round(cached["mae_pct"], 3),
+                        "n_muestras": cached["n_muestras"],
+                        "lag_optimo": cached["lag_optimo"]
+                    }
+        except Exception:
+            pass
+
+    fallback = {
+        "fondo": fondo_up,
+        "afp": afp_key,
+        "modelo": "Estructural SP",
+        "beta_rv_ext": perfil["rv_ext"],
+        "beta_rv_nac": perfil["rv_nac"],
+        "beta_rf_ext": round(perfil["rf_ext"] + 0.38 * perfil["rf_nac"], 3),
+        "beta_fx": perfil["fx_exp"],
+        "r2_score": 0.0,
+        "mae_pct": 0.0,
+        "n_muestras": 0,
+        "lag_optimo": 0
+    }
+
+    # Cargar serie histórica de retornos desde SQLite (solo días hábiles)
+    try:
+        with get_db_connection(**kwargs) as conn:
+            if afp_key == "PROMEDIO":
+                rows = conn.execute("""
+                    SELECT fecha, AVG(valor_cuota) as vc
+                    FROM valores_cuota
+                    WHERE fondo = ? AND strftime('%w', fecha) NOT IN ('0', '6')
+                    GROUP BY fecha ORDER BY fecha DESC LIMIT 135;
+                """, (fondo_up,)).fetchall()
+            else:
+                rows = conn.execute("""
+                    SELECT fecha, valor_cuota as vc
+                    FROM valores_cuota
+                    WHERE fondo = ? AND afp = ? AND strftime('%w', fecha) NOT IN ('0', '6')
+                    ORDER BY fecha DESC LIMIT 135;
+                """, (fondo_up, afp_key)).fetchall()
+        if len(rows) < 35:
+            return fallback
+        rows = list(reversed(rows))
+        sp_ret = {
+            rows[i]["fecha"]: ((rows[i]["vc"] - rows[i - 1]["vc"]) / rows[i - 1]["vc"]) * 100.0
+            for i in range(1, len(rows)) if rows[i - 1]["vc"] > 0
+        }
+    except Exception:
+        return fallback
+
+    # Descargar 6m de ACWI, ECH, TLT, CLP=X en paralelo
+    syms_reg = {"ACWI": "ACWI", "ECH": "ECH", "TLT": "TLT", "FX": "CLP%3DX"}
+    mkt_ret: Dict[str, Dict[str, float]] = {}
+    mkt_dates_map: Dict[str, List[str]] = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {pool.submit(_fetch_yahoo_series, sym, "6mo"): k for k, sym in syms_reg.items()}
+        for fut in as_completed(futs):
+            k = futs[fut]
+            s = fut.result()
+            if s:
+                url = f"https://query1.finance.yahoo.com/v8/finance/chart/{syms_reg[k]}?range=6mo&interval=1d"
+                try:
+                    r = requests.get(url, headers=HEADERS, timeout=6).json()["chart"]["result"][0]
+                    ts_l = r.get("timestamp", [])
+                    cl_l = r["indicators"]["quote"][0].get("close", [])
+                    val_p = [(ts, c) for ts, c in zip(ts_l, cl_l) if c is not None and math.isfinite(c)]
+                    tz = CHILE_TZ if k == "FX" else ZoneInfo("America/New_York")
+                    d_l = [datetime.fromtimestamp(x[0], tz).strftime("%Y-%m-%d") for x in val_p]
+                    c_l = [x[1] for x in val_p]
+                    mkt_ret[k] = {d_l[i]: ((c_l[i] - c_l[i - 1]) / c_l[i - 1]) * 100.0 for i in range(1, len(c_l)) if c_l[i - 1] > 0}
+                    mkt_dates_map[k] = d_l[1:]
+                except Exception:
+                    pass
+
+    if len(mkt_ret) < 4:
+        return fallback
+
+    # Evaluar Lag 0 (fecha_sp == fecha_mkt) vs Lag 1 (fecha_mkt inmediata anterior < fecha_sp)
+    sp_dates = sorted(sp_ret.keys())
+    acwi_dates = mkt_dates_map.get("ACWI", [])
+    best_model = None
+
+    for lag in (0, 1):
+        X, y = [], []
+        for idx_sp, d_sp in enumerate(sp_dates):
+            if lag == 0:
+                d_m = d_sp
+            else:
+                d_m = sp_dates[idx_sp - 1] if idx_sp > 0 else None
+            if not d_m:
+                continue
+            r_acwi = mkt_ret["ACWI"].get(d_m)
+            r_ech = mkt_ret["ECH"].get(d_m)
+            r_tlt = mkt_ret["TLT"].get(d_m)
+            r_fx = mkt_ret["FX"].get(d_m)
+            if None in (r_acwi, r_ech, r_tlt, r_fx):
+                continue
+            # Renta variable local Proxy en CLP = r_ech + r_fx (pero como r_fx ya es predictor separado, usar r_ech en USD para evitar colinealidad pura)
+            X.append([1.0, r_acwi, r_ech, r_tlt, r_fx])
+            y.append(sp_ret[d_sp])
+
+        if len(y) >= 25:
+            w, r2, mae = _solve_ridge(X, y, alpha=2.5)
+            # Mantener pesos físicamente coherentes (>= 0 en RV y FX), mezclando suavemente con prior estructural si es extremo
+            b_rv_ext = max(0.0, min(0.90, w[1]))
+            b_rv_nac = max(0.0, min(0.45, w[2]))
+            b_rf_ext = max(-0.20, min(0.95, w[3]))
+            b_fx = max(0.0, min(0.75, w[4]))
+            cand = {
+                "fondo": fondo_up,
+                "afp": afp_key,
+                "modelo": "Ridge SQLite",
+                "beta_rv_ext": round(b_rv_ext, 3),
+                "beta_rv_nac": round(b_rv_nac, 3),
+                "beta_rf_ext": round(b_rf_ext, 3),
+                "beta_fx": round(b_fx, 3),
+                "intercepto": round(w[0], 4),
+                "r2_score": r2,
+                "mae_pct": mae,
+                "n_muestras": len(y),
+                "lag_optimo": lag
+            }
+            if best_model is None or cand["r2_score"] > best_model["r2_score"]:
+                best_model = cand
+
+    if not best_model or best_model["r2_score"] < 0.08:
+        return fallback
+
+    try:
+        with get_db_connection(**kwargs) as conn:
+            conn.execute("""
+                INSERT INTO calibracion_betas (
+                    fondo, afp, beta_rv_ext, beta_rv_nac, beta_rf_ext, beta_fx,
+                    intercepto, r2_score, mae_pct, n_muestras, lag_optimo, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                ON CONFLICT(fondo, afp) DO UPDATE SET
+                    beta_rv_ext = excluded.beta_rv_ext,
+                    beta_rv_nac = excluded.beta_rv_nac,
+                    beta_rf_ext = excluded.beta_rf_ext,
+                    beta_fx = excluded.beta_fx,
+                    intercepto = excluded.intercepto,
+                    r2_score = excluded.r2_score,
+                    mae_pct = excluded.mae_pct,
+                    n_muestras = excluded.n_muestras,
+                    lag_optimo = excluded.lag_optimo,
+                    updated_at = datetime('now');
+            """, (
+                fondo_up, afp_key,
+                best_model["beta_rv_ext"], best_model["beta_rv_nac"],
+                best_model["beta_rf_ext"], best_model["beta_fx"],
+                best_model["intercepto"], best_model["r2_score"],
+                best_model["mae_pct"], best_model["n_muestras"], best_model["lag_optimo"]
+            ))
+            conn.commit()
+    except Exception:
+        pass
+
+    return best_model
+
 
 def es_dia_habil_cl(d: date) -> bool:
     if d.weekday() >= 5:
@@ -450,41 +804,61 @@ def estimar_nowcast_fondo(
     db_path=None
 ) -> Dict[str, Any]:
     """
-    Estima la variación esperada durante la ventana de desfase normativo SP,
-    calibrada con las barras reales posteriores a ultima_fecha_sp, tasas US10Y/TLT y tipo de cambio.
+    Estima la variación esperada para el próximo cierre SP utilizando:
+    - Coeficientes Beta reales calibrados vía Ridge Regression sobre SQLite (o pesos estructurales fallback).
+    - Corte de Dólar Observado a las 13:30 hrs (congelado para T, deriva post-13:30 aislada).
     """
     perfil = CARTERAS_MULTIFONDOS[fondo]
     tecnico = analizar_tendencia_cuota(fondo, db_path=db_path)
     ultima_sp = tecnico.get("ultima_fecha_sp")
+    cal = calibrar_betas_ridge(fondo=fondo, afp="PROMEDIO", force=False, db_path=db_path)
+    corte_fx = obtener_corte_dolar_1330(db_path=db_path)
 
     f_map = factores.get("factores", {})
     real_acwi = _retorno_ventana_desfase(f_map.get("ACWI", {}), ultima_sp)
     real_sp500 = _retorno_ventana_desfase(f_map.get("SP500", {}), ultima_sp)
     real_dji = _retorno_ventana_desfase(f_map.get("DOWJONES", {}), ultima_sp)
+    real_ech_usd = _retorno_ventana_desfase(f_map.get("ECH", {}), ultima_sp)
     real_ech_clp = _retorno_ventana_desfase(f_map.get("CHILE_CLP", {}), ultima_sp)
-    real_usdclp = _retorno_ventana_desfase(f_map.get("USDCLP", {}), ultima_sp)
+    real_usdclp_spot = _retorno_ventana_desfase(f_map.get("USDCLP", {}), ultima_sp)
+
+    # Si pasó el corte de 13:30 hrs y tenemos Dólar Observado oficial / corte 13:30 del día, usarlo para T
+    real_usdclp = real_usdclp_spot
+    if corte_fx.get("corte_1330_activo") and corte_fx.get("var_corte_pct") is not None:
+        real_usdclp = float(corte_fx["var_corte_pct"])
+
     real_tlt = _retorno_ventana_desfase(f_map.get("TLT", {}), ultima_sp)
     vix_lvl = f_map.get("VIX", {}).get("precio", 18.0)
 
     rv_ext_basket = (0.55 * real_acwi) + (0.30 * real_sp500) + (0.15 * real_dji)
 
     var_rv_ext = shock_rv_ext if shock_rv_ext is not None else rv_ext_basket
-    var_rv_nac = shock_rv_nac if shock_rv_nac is not None else real_ech_clp
+    # Si usamos betas Ridge calibrados, ECH viene en USD (porque FX está separado en beta_fx); en modo estructural usa ECH*CLP
+    usar_ridge = cal.get("modelo") == "Ridge SQLite" and cal.get("r2_score", 0) >= 0.12
+    var_rv_nac = shock_rv_nac if shock_rv_nac is not None else (real_ech_usd if usar_ridge else real_ech_clp)
     var_fx = shock_usdclp if shock_usdclp is not None else real_usdclp
+
+    peso_rv_ext = cal["beta_rv_ext"] if usar_ridge else perfil["rv_ext"]
+    peso_rv_nac = cal["beta_rv_nac"] if usar_ridge else perfil["rv_nac"]
+    peso_fx = cal["beta_fx"] if usar_ridge else perfil["fx_exp"]
 
     if shock_tasa_pb is not None:
         impacto_rf_nac = -perfil["duracion_rf"] * (shock_tasa_pb / 100.0)
         impacto_rf_ext = -perfil["duracion_rf"] * (shock_tasa_pb / 100.0) * 0.7
+        contrib_rf_ext = perfil["rf_ext"] * impacto_rf_ext
+        contrib_rf_nac = perfil["rf_nac"] * impacto_rf_nac
+    elif usar_ridge:
+        contrib_rf_ext = cal["beta_rf_ext"] * real_tlt
+        contrib_rf_nac = 0.0
     else:
-        impacto_rf_ext = real_tlt
-        impacto_rf_nac = real_tlt * 0.38
+        contrib_rf_ext = perfil["rf_ext"] * real_tlt
+        contrib_rf_nac = perfil["rf_nac"] * (real_tlt * 0.38)
 
-    contrib_rv_ext = perfil["rv_ext"] * var_rv_ext
-    contrib_rv_nac = perfil["rv_nac"] * var_rv_nac
-    contrib_rf_ext = perfil["rf_ext"] * impacto_rf_ext
-    contrib_rf_nac = perfil["rf_nac"] * impacto_rf_nac
-    contrib_fx = perfil["fx_exp"] * var_fx
+    contrib_rv_ext = peso_rv_ext * var_rv_ext
+    contrib_rv_nac = peso_rv_nac * var_rv_nac
+    contrib_fx = peso_fx * var_fx
 
+    bolsa_bonos_pct = contrib_rv_ext + contrib_rv_nac + contrib_rf_ext + contrib_rf_nac
     efecto_hedging_fx_neto = contrib_rv_ext + contrib_fx
     amortiguacion_fx_nota = ""
     if contrib_rv_ext < 0 and contrib_fx > 0:
@@ -492,7 +866,7 @@ def estimar_nowcast_fondo(
     elif contrib_rv_ext > 0 and contrib_fx < 0:
         amortiguacion_fx_nota = f" (La caída del dólar resta {contrib_fx:.2f}% al avance bursátil externo)."
 
-    retorno_estimado_pct = contrib_rv_ext + contrib_rv_nac + contrib_rf_ext + contrib_rf_nac + contrib_fx
+    retorno_estimado_pct = bolsa_bonos_pct + contrib_fx
 
     if retorno_estimado_pct <= -0.35 or (retorno_estimado_pct <= -0.18 and vix_lvl >= 24):
         nivel_alerta = "CRITICO"
@@ -546,14 +920,18 @@ def estimar_nowcast_fondo(
             "renta_variable_nac": round(contrib_rv_nac, 3),
             "renta_fija_ext": round(contrib_rf_ext, 3),
             "renta_fija_nac": round(contrib_rf_nac, 3),
-            "tipo_cambio_usd": round(contrib_fx, 3)
+            "tipo_cambio_usd": round(contrib_fx, 3),
+            "bolsa_bonos_pct": round(bolsa_bonos_pct, 3),
+            "efecto_dolar_pct": round(contrib_fx, 3)
         },
         "pesos_estructurales": {
-            "rv_ext_pct": int(perfil["rv_ext"] * 100),
-            "rv_nac_pct": int(perfil["rv_nac"] * 100),
-            "rf_total_pct": int((perfil["rf_ext"] + perfil["rf_nac"]) * 100),
-            "fx_exp_pct": int(perfil["fx_exp"] * 100)
+            "rv_ext_pct": int(round(peso_rv_ext * 100)),
+            "rv_nac_pct": int(round(peso_rv_nac * 100)),
+            "rf_total_pct": int(round((cal["beta_rf_ext"] if usar_ridge else (perfil["rf_ext"] + perfil["rf_nac"])) * 100)),
+            "fx_exp_pct": int(round(peso_fx * 100))
         },
+        "calibracion": cal,
+        "dolar_corte": corte_fx,
         "indicadores_tecnicos": tecnico
     }
 
@@ -801,12 +1179,17 @@ def evaluar_estrategia_tactica_t4(
     for f_code, perf in CARTERAS_MULTIFONDOS.items():
         nc_f = estimar_nowcast_fondo(f_code, factores_payload, db_path=db_path)
         nc_1d = nc_f["nowcast"]["retorno_estimado_pct"]
+        vol_d = (nc_f.get("indicadores_tecnicos") or {}).get("volatilidad_diaria_pct", 0.35)
+        # No extrapolar 1 día x 4 linealmente: T+1 conocido por mercado + deriva acotada + cono de incertidumbre raíz(3)*sigma
         est_t4_pct = nc_1d + (perf["rv_ext"] + perf["rv_nac"]) * sesgo_5d_rv + (perf["rf_ext"] + perf["rf_nac"]) * sesgo_5d_rf
+        incertidumbre_3d = 1.28 * vol_d * math.sqrt(3)
         proyeccion_5_fondos[f_code] = {
             "fondo": f_code,
             "nombre": perf["nombre"],
             "nowcast_1d_pct": round(nc_1d, 2),
             "proyeccion_t4_pct": round(est_t4_pct, 2),
+            "banda_min_t4_pct": round(est_t4_pct - incertidumbre_3d, 2),
+            "banda_max_t4_pct": round(est_t4_pct + incertidumbre_3d, 2),
             "impacto_t4_clp": round(saldo_ref * (est_t4_pct / 100.0), 0),
             "recomendado": f_code == fondo_sugerido
         }

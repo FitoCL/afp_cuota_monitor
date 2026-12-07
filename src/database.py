@@ -167,6 +167,33 @@ def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
             CREATE INDEX IF NOT EXISTS idx_alertas_tacticas_fecha
             ON alertas_tacticas(fecha DESC);
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS calibracion_betas (
+                fondo TEXT NOT NULL,
+                afp TEXT NOT NULL DEFAULT 'PROMEDIO',
+                beta_rv_ext REAL NOT NULL,
+                beta_rv_nac REAL NOT NULL,
+                beta_rf_ext REAL NOT NULL,
+                beta_fx REAL NOT NULL,
+                intercepto REAL NOT NULL DEFAULT 0.0,
+                r2_score REAL NOT NULL DEFAULT 0.0,
+                mae_pct REAL NOT NULL DEFAULT 0.0,
+                n_muestras INTEGER NOT NULL DEFAULT 0,
+                lag_optimo INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT DEFAULT (datetime('now')),
+                PRIMARY KEY (fondo, afp)
+            );
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS dolar_corte_diario (
+                fecha TEXT PRIMARY KEY,
+                valor_corte_1330 REAL NOT NULL,
+                valor_cierre_anterior REAL,
+                var_corte_pct REAL,
+                fuente TEXT NOT NULL,
+                updated_at TEXT DEFAULT (datetime('now'))
+            );
+        """)
         conn.commit()
 
 @contextmanager

@@ -149,9 +149,11 @@ def get_resumen_actual(fondo: str = "A", fecha: Optional[str] = None, db_path=No
 
         # Mapas auxiliares
         prev_map = {}
+        prev_pat_map = {}
         if fecha_prev:
-            for r in conn.execute("SELECT afp, valor_cuota FROM valores_cuota WHERE fondo = ? AND fecha = ?;", (fondo, fecha_prev)):
+            for r in conn.execute("SELECT afp, valor_cuota, patrimonio FROM valores_cuota WHERE fondo = ? AND fecha = ?;", (fondo, fecha_prev)):
                 prev_map[r["afp"]] = r["valor_cuota"]
+                prev_pat_map[r["afp"]] = r["patrimonio"] or 0.0
 
         mes_map = {}
         if fecha_inicio_mes:
@@ -197,16 +199,28 @@ def get_resumen_actual(fondo: str = "A", fecha: Optional[str] = None, db_path=No
                 "rent_anio_pct": rent_anio
             })
 
+        # En horas provisorias (cuando faltan AFPs por publicar), arrastrar último patrimonio para no distorsionar Share/Total
+        afps_hoy_set = {item["afp"] for item in afps_data}
+        total_afps_sistema = max(len(afps_data), len(prev_pat_map))
+        patrimonio_parcial = len(afps_data) < len(prev_pat_map)
+        patrimonio_sistema_est = patrimonio_total + sum(
+            v for a, v in prev_pat_map.items() if a not in afps_hoy_set
+        )
+        denom_share = patrimonio_sistema_est if (patrimonio_parcial and patrimonio_sistema_est > 0) else patrimonio_total
+
         # Calcular cuota de mercado %
         for item in afps_data:
-            item["market_share_pct"] = round((item["patrimonio"] / patrimonio_total) * 100, 2) if patrimonio_total > 0 else 0
+            item["market_share_pct"] = round((item["patrimonio"] / denom_share) * 100, 2) if denom_share > 0 else 0
 
         return {
             "fondo": fondo,
             "fecha": fecha_max,
             "es_provisorio": afps_data[0]["es_provisorio"] if afps_data else 0,
             "afps": afps_data,
-            "patrimonio_total": patrimonio_total,
+            "patrimonio_total": denom_share,
+            "patrimonio_parcial": patrimonio_parcial,
+            "afps_publicadas": len(afps_data),
+            "total_afps_sistema": total_afps_sistema,
             "fecha_anterior": fecha_prev,
             "fecha_base_mes": fecha_inicio_mes,
             "fecha_base_anio": fecha_inicio_anio
@@ -361,7 +375,8 @@ def save_mi_inversion(
 def get_seguimiento_inversion(
     nowcast_pct: Optional[float] = None,
     tipo: str = "obligatorio",
-    db_path=None
+    db_path=None,
+    desglose_nowcast: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """
     Calcula la rentabilidad diaria en pesos y la proyección anticipada (Nowcast)
@@ -418,9 +433,18 @@ def get_seguimiento_inversion(
     # Proyección anticipada de hoy (Nowcast) antes de que la AFP notifique
     proyeccion_hoy_clp = None
     saldo_proyectado_hoy = None
+    proyeccion_bolsa_clp = None
+    proyeccion_dolar_clp = None
     if nowcast_pct is not None:
         proyeccion_hoy_clp = round(saldo_sp_actual * (nowcast_pct / 100.0), 0)
         saldo_proyectado_hoy = round(saldo_sp_actual + proyeccion_hoy_clp, 0)
+        if desglose_nowcast:
+            b_pct = desglose_nowcast.get("bolsa_bonos_pct")
+            fx_pct = desglose_nowcast.get("efecto_dolar_pct")
+            if b_pct is not None:
+                proyeccion_bolsa_clp = round(saldo_sp_actual * (float(b_pct) / 100.0), 0)
+            if fx_pct is not None:
+                proyeccion_dolar_clp = round(saldo_sp_actual * (float(fx_pct) / 100.0), 0)
 
     return {
         "tipo": tipo_norm,
@@ -442,6 +466,8 @@ def get_seguimiento_inversion(
             "ganancia_total_pct": ganancia_total_pct,
             "nowcast_pct": round(nowcast_pct, 3) if nowcast_pct is not None else None,
             "proyeccion_hoy_clp": proyeccion_hoy_clp,
+            "proyeccion_bolsa_clp": proyeccion_bolsa_clp,
+            "proyeccion_dolar_clp": proyeccion_dolar_clp,
             "saldo_proyectado_hoy_clp": saldo_proyectado_hoy
         }
     }
@@ -762,7 +788,7 @@ def get_registro_predicciones(
     limite: int = 30,
     db_path=None
 ) -> List[Dict[str, Any]]:
-    """Consulta el historial de predicciones Nowcast guardadas en SQLite."""
+    """Consulta el historial de predicciones Nowcast guardadas en SQLite e incluye backtesting real SP."""
     kwargs = {"db_path": db_path} if db_path else {}
     with get_db_connection(**kwargs) as conn:
         if fondo:
@@ -778,7 +804,31 @@ def get_registro_predicciones(
                 ORDER BY fecha_prediccion DESC, fondo ASC
                 LIMIT ?;
             """, (limite,)).fetchall()
-        return [dict(r) for r in rows]
+
+        salida = []
+        for r in rows:
+            d = dict(r)
+            f_sp_base = d.get("fecha_sp_base")
+            f_code = d.get("fondo")
+            real_pct = None
+            error_pp = None
+            if f_sp_base and f_code:
+                # Buscar el siguiente día hábil oficial publicado después de fecha_sp_base
+                pair = conn.execute("""
+                    SELECT fecha, AVG(valor_cuota) as vc
+                    FROM valores_cuota
+                    WHERE fondo = ? AND fecha >= ? AND strftime('%w', fecha) NOT IN ('0', '6')
+                    GROUP BY fecha
+                    ORDER BY fecha ASC
+                    LIMIT 2;
+                """, (f_code, f_sp_base)).fetchall()
+                if len(pair) == 2 and pair[0]["vc"] > 0:
+                    real_pct = round(((pair[1]["vc"] - pair[0]["vc"]) / pair[0]["vc"]) * 100.0, 3)
+                    error_pp = round(abs(d.get("retorno_estimado_pct", 0.0) - real_pct), 3)
+            d["real_sp_pct"] = real_pct
+            d["error_pp"] = error_pp
+            salida.append(d)
+        return salida
 
 
 def get_historial_cuotas_tabla(

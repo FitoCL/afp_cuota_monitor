@@ -84,6 +84,35 @@ function iniciarRelojChile() {
 
       if (timeElem) timeElem.textContent = timeStr;
       if (dateElem) dateElem.textContent = dateStr;
+
+      // Actualizar estado dinámico de la ventana diaria en tarjeta KPI
+      const schedSub = document.getElementById('kpi-scheduler-sub');
+      if (schedSub) {
+        const parts = new Intl.DateTimeFormat('en-US', {
+          timeZone: 'America/Santiago',
+          weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false
+        }).formatToParts(ahora);
+        const pMap = Object.fromEntries(parts.map(p => [p.type, p.value]));
+        const wd = pMap.weekday;
+        const mins = parseInt(pMap.hour || '0', 10) * 60 + parseInt(pMap.minute || '0', 10);
+        const isWeekday = !['Sat', 'Sun'].includes(wd);
+        if (!isWeekday) {
+          schedSub.textContent = 'Fin de semana · Cierre consolidado';
+          schedSub.style.color = '#94a3b8';
+        } else if (mins < 13 * 60 + 30) {
+          schedSub.textContent = 'Pre-corte Dólar Obs. (13:30)';
+          schedSub.style.color = '#38bdf8';
+        } else if (mins < 15 * 60 + 30) {
+          schedSub.textContent = 'En espera de publicación SP (15:30)';
+          schedSub.style.color = '#fbbf24';
+        } else if (mins <= 18 * 60 + 30) {
+          schedSub.textContent = 'Ventana activa (Prov. → Conf.)';
+          schedSub.style.color = '#34d399';
+        } else {
+          schedSub.textContent = 'Cierre del día consolidado';
+          schedSub.style.color = '#94a3b8';
+        }
+      }
     } catch (e) {
       if (timeElem) timeElem.textContent = ahora.toLocaleTimeString();
     }
@@ -355,10 +384,18 @@ function actualizarKPIsYCabecera(resumen, statusInfo) {
     if (kpiTopMesSub) kpiTopMesSub.textContent = `Acumulado ${resumen.fecha ? resumen.fecha.substring(0,7) : 'mes'}`;
   }
 
-  // Patrimonio total
+  // Patrimonio total (con aviso si es parcial entre 15:30 y 18:30)
   const kpiPatrimonio = document.getElementById('kpi-patrimonio-total');
+  const kpiPatSub = document.getElementById('kpi-patrimonio-sub');
   if (kpiPatrimonio) {
     kpiPatrimonio.textContent = formatPatrimonio(resumen.patrimonio_total);
+  }
+  if (kpiPatSub) {
+    if (resumen.patrimonio_parcial) {
+      kpiPatSub.textContent = `Parcial ${resumen.afps_publicadas}/${resumen.total_afps_sistema} AFPs · Est.`;
+    } else {
+      kpiPatSub.textContent = `Total ${resumen.total_afps_sistema || (resumen.afps || []).length} AFPs activas`;
+    }
   }
 }
 
@@ -880,6 +917,19 @@ function renderizarTabPredictivo(simData, facData) {
       pctElem.innerHTML = `<span class="${n.retorno_estimado_pct >= 0 ? 'pos' : 'neg'}">${sign}${n.retorno_estimado_pct.toFixed(2)}%</span>`;
     }
     if (desc) desc.textContent = n.recomendacion;
+
+    const calMeta = document.getElementById('predictivo-cal-meta');
+    if (calMeta) {
+      const cal = simData.calibracion || {};
+      const fx = simData.dolar_corte || {};
+      const r2Txt = cal.modelo === 'Ridge SQLite'
+        ? `Ridge SQLite (R² ${Number(cal.r2_score || 0).toFixed(2)} · MAE ${Number(cal.mae_pct || 0).toFixed(2)}% · Lag ${cal.lag_optimo ?? 1})`
+        : `Pesos Estructurales SP`;
+      const fxTxt = fx.valor_corte_1330
+        ? ` · Dólar Corte${fx.corte_1330_activo ? ' 13:30' : ''}: $${fx.valor_corte_1330}`
+        : '';
+      calMeta.textContent = `${r2Txt}${fxTxt}`;
+    }
   }
 
   // Factores Externos en Vivo
@@ -900,6 +950,22 @@ function renderizarTabPredictivo(simData, facData) {
       }
     }
     listContainer.innerHTML = '';
+    const calInfo = simData.calibracion || {};
+    const pesosEst = simData.pesos_estructurales || {};
+    const bRvExt = calInfo.modelo === 'Ridge SQLite' ? calInfo.beta_rv_ext : ((pesosEst.rv_ext_pct || 0) / 100);
+    const bRvNac = calInfo.modelo === 'Ridge SQLite' ? calInfo.beta_rv_nac : ((pesosEst.rv_nac_pct || 0) / 100);
+    const bRf = calInfo.modelo === 'Ridge SQLite' ? calInfo.beta_rf_ext : ((pesosEst.rf_total_pct || 0) / 100);
+    const bFx = calInfo.modelo === 'Ridge SQLite' ? calInfo.beta_fx : ((pesosEst.fx_exp_pct || 0) / 100);
+
+    const betaByKey = {
+      ACWI: `β ${(bRvExt * 0.55).toFixed(2)}x`,
+      SP500: `β ${(bRvExt * 0.30).toFixed(2)}x`,
+      DOWJONES: `β ${(bRvExt * 0.15).toFixed(2)}x`,
+      CHILE_CLP: `β ${Number(bRvNac).toFixed(2)}x`,
+      USDCLP: `β ${Number(bFx).toFixed(2)}x`,
+      TLT: `β ${Number(bRf).toFixed(2)}x`,
+    };
+
     const keysOrder = ['ACWI', 'SP500', 'DOWJONES', 'CHILE_CLP', 'USDCLP', 'VIX', 'ORO', 'BRENT', 'COBRE', 'HYG', 'TLT', 'US10Y'];
     keysOrder.forEach(k => {
       const f = facData.factores[k];
@@ -908,12 +974,13 @@ function renderizarTabPredictivo(simData, facData) {
       const cls = f.var_1d_pct > 0 ? 'pos' : (f.var_1d_pct < 0 ? 'neg' : 'neutral');
       const valCls = k === 'USDCLP' ? 'mf-val-fx' : 'mf-val-highlight';
       const valDisplay = k === 'USDCLP' ? `$${Number(f.precio).toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} CLP` : f.precio;
+      const betaHtml = betaByKey[k] ? `<span class="mf-beta-pill" title="Sensibilidad calibrada para este Multifondo">${betaByKey[k]}</span>` : '';
       const row = document.createElement('div');
       row.className = 'market-factor-row clickable';
       row.title = 'Clic para ver gráfico de evolución y exportar';
       row.innerHTML = `
         <div>
-          <span class="mf-name">${f.nombre}</span>
+          <span class="mf-name">${f.nombre}${betaHtml}</span>
           <span class="mf-price"><span class="${valCls}">${valDisplay}</span> <span class="mf-date-sub">· ${formatFechaCL(f.fecha)}</span></span>
         </div>
         <div class="mf-var ${cls}">${sign}${f.var_1d_pct.toFixed(2)}%</div>
@@ -1384,13 +1451,22 @@ function renderizarMiInversion(data, syncInputs = false) {
     const pctSign = s.variacion_dia_pct >= 0 ? '+' : '';
     elDia.innerHTML = `<span class="${cls}">${formatCLPInt(s.ganancia_dia_sp_clp)} (${pctSign}${s.variacion_dia_pct.toFixed(2)}%)</span>`;
   }
+  const elNowcastBreakdown = document.getElementById('inv-nowcast-breakdown');
   if (elNowcast) {
     if (s.proyeccion_hoy_clp !== null && s.nowcast_pct !== null) {
       const cls = s.proyeccion_hoy_clp >= 0 ? 'pos' : 'neg';
       const pctSign = s.nowcast_pct >= 0 ? '+' : '';
       elNowcast.innerHTML = `<span class="${cls}">${formatCLPInt(s.proyeccion_hoy_clp)} (${pctSign}${s.nowcast_pct.toFixed(2)}%)</span>`;
+      if (elNowcastBreakdown) {
+        if (s.proyeccion_bolsa_clp !== null && s.proyeccion_dolar_clp !== null) {
+          elNowcastBreakdown.textContent = `Bolsa/Bonos: ${formatCLPInt(s.proyeccion_bolsa_clp)} | Dólar: ${formatCLPInt(s.proyeccion_dolar_clp)}`;
+        } else {
+          elNowcastBreakdown.textContent = '';
+        }
+      }
     } else {
       elNowcast.textContent = '--';
+      if (elNowcastBreakdown) elNowcastBreakdown.textContent = '';
     }
   }
   if (elTotal) {
@@ -2221,7 +2297,7 @@ function verificarNotificacion1830() {
       if (totalBadge) totalBadge.textContent = `${regs.length} registros`;
 
       if (regs.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;opacity:0.7;">Sin predicciones guardadas aún (se registran al cierre diario >= 18:00 hrs).</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;opacity:0.7;">Sin predicciones guardadas aún (se registran al cierre diario >= 18:00 hrs).</td></tr>';
         return;
       }
 
@@ -2229,6 +2305,9 @@ function verificarNotificacion1830() {
         const nc = Number(r.retorno_estimado_pct || 0);
         const ncTxt = `${nc > 0 ? '+' : ''}${nc.toFixed(2)}%`;
         const ncCls = nc > 0 ? 'pos' : (nc < 0 ? 'neg' : '');
+        const realVal = r.real_sp_pct;
+        const realTxt = realVal !== null && realVal !== undefined ? `${realVal > 0 ? '+' : ''}${Number(realVal).toFixed(2)}%` : 'Pendiente';
+        const realCls = realVal !== null && realVal !== undefined ? (realVal > 0 ? 'pos' : (realVal < 0 ? 'neg' : '')) : '';
         const acwi = r.acwi_pct !== null && r.acwi_pct !== undefined ? `${r.acwi_pct > 0 ? '+' : ''}${Number(r.acwi_pct).toFixed(2)}%` : '--';
         const sp5 = r.sp500_pct !== null && r.sp500_pct !== undefined ? `${r.sp500_pct > 0 ? '+' : ''}${Number(r.sp500_pct).toFixed(2)}%` : '--';
         const usd = r.usdclp_pct !== null && r.usdclp_pct !== undefined ? `${r.usdclp_pct > 0 ? '+' : ''}${Number(r.usdclp_pct).toFixed(2)}%` : '--';
@@ -2237,6 +2316,7 @@ function verificarNotificacion1830() {
             <td>${formatFechaCL(r.fecha_prediccion)}</td>
             <td>Fondo ${r.fondo}</td>
             <td class="text-right ${ncCls}"><strong>${ncTxt}</strong></td>
+            <td class="text-right ${realCls}"><strong>${realTxt}</strong></td>
             <td>${r.senal || '--'}</td>
             <td class="text-right">${acwi}</td>
             <td class="text-right">${sp5}</td>
@@ -2643,10 +2723,13 @@ function verificarNotificacion1830() {
         const badgeEst = item.recomendado
           ? '<span class="hist-badge-conf">SUGERIDO</span>'
           : (fKey === data.fondo_evaluado ? '<span class="hist-badge-prov">ACTUAL</span>' : '--');
+        const bandaTxt = (item.banda_min_t4_pct !== undefined && item.banda_max_t4_pct !== undefined)
+          ? `<span class="t4-band-sub">[${item.banda_min_t4_pct >= 0 ? '+' : ''}${item.banda_min_t4_pct.toFixed(2)}% a ${item.banda_max_t4_pct >= 0 ? '+' : ''}${item.banda_max_t4_pct.toFixed(2)}%]</span>`
+          : '';
         tr.innerHTML = `
           <td><strong>Fondo ${fKey}</strong></td>
           <td class="text-right ${ncCls}">${item.nowcast_1d_pct >= 0 ? '+' : ''}${item.nowcast_1d_pct.toFixed(2)}%</td>
-          <td class="text-right ${t4Cls}"><strong>${item.proyeccion_t4_pct >= 0 ? '+' : ''}${item.proyeccion_t4_pct.toFixed(2)}%</strong></td>
+          <td class="text-right ${t4Cls}"><strong>${item.proyeccion_t4_pct >= 0 ? '+' : ''}${item.proyeccion_t4_pct.toFixed(2)}%</strong>${bandaTxt}</td>
           <td class="text-right ${t4Cls}">${impSign}$${Math.round(item.impacto_t4_clp).toLocaleString('es-CL')}</td>
           <td class="text-center">${badgeEst}</td>
         `;

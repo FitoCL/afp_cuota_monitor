@@ -192,14 +192,16 @@ def obtener_registro_predicciones(
 def _calcular_inversion_con_nowcast(tipo: str = "obligatorio") -> Dict[str, Any]:
     config = get_mi_inversion(tipo=tipo)
     nowcast_pct = None
+    desglose_nowcast = None
     if config and config.get("fondo") in FONDOS:
         try:
             factores = get_factores_mercado_en_vivo()
             nc = estimar_nowcast_fondo(config["fondo"], factores)
             nowcast_pct = nc.get("nowcast", {}).get("retorno_estimado_pct")
+            desglose_nowcast = nc.get("desglose_contribucion_pct")
         except Exception:
             nowcast_pct = None
-    return get_seguimiento_inversion(nowcast_pct=nowcast_pct, tipo=tipo)
+    return get_seguimiento_inversion(nowcast_pct=nowcast_pct, tipo=tipo, desglose_nowcast=desglose_nowcast)
 
 
 @router.get("/inversion")
@@ -757,3 +759,16 @@ def exportar_historial_estrategia_xlsx(
             "Cache-Control": "no-store"
         }
     )
+
+
+@router.post("/simulador/calibrar/{fondo}")
+def calibrar_pesos_ridge_endpoint(
+    fondo: str,
+    afp: Optional[str] = Query(default="PROMEDIO", description="AFP específica o PROMEDIO")
+) -> Dict[str, Any]:
+    """Recalibra en vivo los coeficientes Beta y R^2 del Multifondo mediante Ridge Regression sobre SQLite."""
+    from src.predictor import calibrar_betas_ridge
+    f_up = fondo.upper()
+    if f_up not in FONDOS:
+        raise HTTPException(status_code=400, detail=f"Fondo inválido: {fondo}")
+    return calibrar_betas_ridge(fondo=f_up, afp=afp, force=True)

@@ -2268,3 +2268,42 @@ html, body {
     grid-template-columns: 1fr;
   }
 }
+
+
+.inv-m-sub {
+  display: block;
+  font-size: 0.6rem;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.predictivo-cal-meta {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  color: #7dd3fc;
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.22);
+}
+.mf-beta-pill {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: #67e8f9;
+  background: rgba(6, 182, 212, 0.14);
+  border: 1px solid rgba(6, 182, 212, 0.35);
+  border-radius: 4px;
+  padding: 0 4px;
+  margin-left: 5px;
+  vertical-align: middle;
+}
+.t4-band-sub {
+  display: block;
+  font-size: 0.58rem;
+  color: var(--text-muted);
+  font-weight: 400;
+}

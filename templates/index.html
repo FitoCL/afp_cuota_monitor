@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
   
   <!-- Estilos Obsidian HUD -->
-  <link rel="stylesheet" href="/static/css/style.css?v=1.0.9">
+  <link rel="stylesheet" href="/static/css/style.css?v=1.0.10">
 
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -128,7 +128,7 @@
       <div class="kpi-data">
         <div class="kpi-value" id="kpi-patrimonio-total">--</div>
         <div class="kpi-label">Patrimonio del Fondo</div>
-        <div class="kpi-sub">Total 7 AFPs activas</div>
+        <div class="kpi-sub" id="kpi-patrimonio-sub">Total 7 AFPs activas</div>
       </div>
     </div>
 
@@ -146,7 +146,7 @@
       <div class="kpi-data">
         <div class="kpi-value small" id="kpi-scheduler-time">15:30 - 18:30</div>
         <div class="kpi-label">Sincronización Diaria</div>
-        <div class="kpi-sub">Lun a Vie (Chile)</div>
+        <div class="kpi-sub" id="kpi-scheduler-sub">Lun a Vie (Chile)</div>
       </div>
     </div>
   </section>
@@ -350,6 +350,7 @@
             <div class="inv-metric-box inv-metric-highlight" title="Rentabilidad estimada de hoy según mercados en vivo antes que notifique tu AFP">
               <span class="inv-m-label">Anticipo Hoy (Nowcast)</span>
               <strong class="inv-m-val" id="inv-nowcast-clp">--</strong>
+              <span class="inv-m-sub" id="inv-nowcast-breakdown"></span>
             </div>
             <div class="inv-metric-box">
               <span class="inv-m-label">Ganancia Total</span>
@@ -463,6 +464,7 @@
               <span class="signal-pct" id="sidebar-signal-pct">--%</span>
             </div>
             <p class="signal-desc" id="sidebar-signal-desc">Evaluando bolsas globales, dólar y renta fija.</p>
+            <div class="predictivo-cal-meta" id="predictivo-cal-meta"></div>
           </div>
 
           <div class="sidebar-sub-header">
@@ -926,6 +928,7 @@
                 <th>Fecha</th>
                 <th>Fondo</th>
                 <th class="text-right">Nowcast (%)</th>
+                <th class="text-right">Real SP (%)</th>
                 <th>Señal</th>
                 <th class="text-right">ACWI</th>
                 <th class="text-right">S&amp;P 500</th>
@@ -1120,6 +1123,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- SCRIPT CLIENTE HUD -->
-  <script src="/static/js/app.js?v=1.0.15"></script>
+  <script src="/static/js/app.js?v=1.0.16"></script>
 </body>
 </html>
