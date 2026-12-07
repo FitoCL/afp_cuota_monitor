@@ -2172,11 +2172,16 @@ async function verificarNotificacion1830() {
       const fechaSpMin = fechasSp.slice().sort()[0];
       const ultimaNotifSp = localStorage.getItem('afp_last_notified_sp_date') || '';
 
-      // Solo disparar cuando la AFP del usuario ya registró una fecha SP nueva (en ventana >= 15:30)
+      // Si nunca se había registrado una fecha previa, inicializarla sin disparar alerta por un cierre antiguo
+      if (!ultimaNotifSp) {
+        localStorage.setItem('afp_last_notified_sp_date', fechaSpMin);
+        return;
+      }
+
+      // Solo disparar cuando la AFP del usuario publique una fecha SP estrictamente nueva (en ventana >= 15:30)
       if ((hora > 15 || (hora === 15 && minuto >= 30)) && fechaSpMin > ultimaNotifSp) {
-        // Evitar disparar con fechas antiguas el primer día si nunca había notificado antes: exigir que sea del mes/año actual y reciente
         const diffDias = (new Date(fechaHoyCL + 'T12:00:00Z') - new Date(fechaSpMin + 'T12:00:00Z')) / 86400000;
-        if (diffDias <= 4) {
+        if (diffDias <= 3) {
           localStorage.setItem('afp_last_notified_sp_date', fechaSpMin);
           localStorage.setItem('afp_last_1830_notif_date', fechaHoyCL);
           await enviarNotificacionCierre(false);
