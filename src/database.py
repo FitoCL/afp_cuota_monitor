@@ -143,6 +143,30 @@ def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
             CREATE INDEX IF NOT EXISTS idx_pred_nowcast_fecha
             ON predicciones_nowcast(fecha_prediccion DESC, fondo);
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS alertas_tacticas (
+                fecha TEXT NOT NULL,
+                fondo_actual TEXT NOT NULL,
+                accion TEXT NOT NULL,
+                urgencia TEXT NOT NULL,
+                fondo_sugerido TEXT NOT NULL,
+                fecha_materializacion_t4 TEXT,
+                risk_score REAL NOT NULL,
+                buy_score REAL NOT NULL,
+                senal_compra TEXT NOT NULL,
+                vix_nivel REAL,
+                brent_precio REAL,
+                oro_var_1d REAL,
+                cobre_var_1d REAL,
+                resumen_ejecutivo TEXT,
+                updated_at TEXT DEFAULT (datetime('now')),
+                PRIMARY KEY (fecha, fondo_actual)
+            );
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_alertas_tacticas_fecha
+            ON alertas_tacticas(fecha DESC);
+        """)
         conn.commit()
 
 @contextmanager

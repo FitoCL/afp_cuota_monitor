@@ -829,6 +829,9 @@ async function cargarMonitorPredictivo(fondo, forceRefresh = false) {
 
     renderizarTabPredictivo(simData, facData);
     actualizarBotonAlertaNavbar(simData);
+    if (typeof window.actualizarRadarTacticoEnVivo === 'function') {
+      window.actualizarRadarTacticoEnVivo(fondo, forceRefresh);
+    }
   } catch (err) {
     console.error('Error cargando monitor predictivo:', err);
   }
@@ -888,8 +891,16 @@ function renderizarTabPredictivo(simData, facData) {
 
   const listContainer = document.getElementById('market-factors-mini-list');
   if (listContainer && facData.factores) {
+    if (!document.hidden) {
+      const sigBox = document.getElementById('sidebar-signal-box');
+      if (sigBox) {
+        sigBox.classList.remove('hud-updated-flash');
+        void sigBox.offsetWidth;
+        sigBox.classList.add('hud-updated-flash');
+      }
+    }
     listContainer.innerHTML = '';
-    const keysOrder = ['ACWI', 'SP500', 'DOWJONES', 'CHILE_CLP', 'USDCLP', 'TLT', 'US10Y'];
+    const keysOrder = ['ACWI', 'SP500', 'DOWJONES', 'CHILE_CLP', 'USDCLP', 'VIX', 'ORO', 'BRENT', 'COBRE', 'HYG', 'TLT', 'US10Y'];
     keysOrder.forEach(k => {
       const f = facData.factores[k];
       if (!f) return;
@@ -2416,6 +2427,349 @@ function verificarNotificacion1830() {
     btnExport.addEventListener('click', () => {
       if (!activeFactorKey) return;
       window.location.href = `/api/mercado/factor/${encodeURIComponent(activeFactorKey)}/export?periodo=${encodeURIComponent(activeFactorPeriodo)}`;
+    });
+  }
+})();
+
+
+// ================================================================
+// ASESOR TÁCTICO T+4, RADAR GEOPOLÍTICO, COMPRA DE CUOTAS Y VOZ
+// ================================================================
+(function initRadarTacticoT4() {
+  const btnNav = document.getElementById('btn-open-radar-tactico');
+  const badgeNav = document.getElementById('nav-tactical-badge');
+  const miniCard = document.getElementById('sidebar-tactical-card');
+  const miniTitle = document.getElementById('tactical-mini-title');
+  const miniRisk = document.getElementById('tactical-mini-risk');
+  const miniSub = document.getElementById('tactical-mini-sub');
+  const miniBuy = document.getElementById('tactical-mini-buy');
+
+  const modal = document.getElementById('modal-radar-tactico');
+  const btnClose = document.getElementById('btn-close-radar-tactico');
+  const selFondo = document.getElementById('rt-select-fondo');
+  const btnVoice = document.getElementById('btn-rt-voice');
+  const btnExport = document.getElementById('btn-export-rt-xlsx');
+
+  let lastRadarData = null;
+
+  function construirTextoVozTactico(data) {
+    if (!data) return '';
+    const prefs = typeof getPreferenciasNotif === 'function' ? getPreferenciasNotif() : { trato: 'inversionista' };
+    const trato = prefs.trato || 'inversionista';
+    const est = data.estrategia_cambio_t4 || {};
+    const rad = data.radar_riesgo || {};
+    const comp = data.compra_cuotas || {};
+    const riskEntero = Math.round(rad.risk_score || 0);
+
+    let intro = `Atención ${trato}. Reporte del asesor táctico. El índice de riesgo global se ubica en ${riskEntero} puntos sobre cien.`;
+    let decision = '';
+    if (est.accion === 'REFUGIO_DEFENSIVO') {
+      decision = `Alerta de protección de capital: se sugiere migrar del Fondo ${est.fondo_actual} hacia el Fondo ${est.fondo_sugerido}, considerando que el cambio tomará cuatro días hábiles en materializarse.`;
+    } else if (est.accion === 'CAMBIO_AGRESIVO') {
+      decision = `Señal de oportunidad alcista: condiciones favorables para pasar del Fondo ${est.fondo_actual} hacia el Fondo ${est.fondo_sugerido} para capturar mayor rentabilidad tras los cuatro días hábiles.`;
+    } else if (est.accion === 'EVITAR_TRAMPA_T4') {
+      decision = `Precaución: evite cambiarse en piso hoy, ya que con el desfase de cuatro días hábiles podría cristalizar pérdidas justo en un rebote técnico.`;
+    } else {
+      decision = `Se recomienda mantener posición en el Fondo ${est.fondo_actual} bajo monitoreo activo.`;
+    }
+
+    let compra = '';
+    if ((comp.buy_score || 0) >= 68) {
+      compra = `Además, hoy es un excelente momento para comprar cuotas en APV o Cuenta 2, con un descuento de ${comp.descuento_max60d_pct} por ciento frente al máximo reciente.`;
+    }
+    return `${intro} ${decision} ${compra}`.trim();
+  }
+
+  function evaluarAlertaProactiva(data) {
+    if (!data || !data.estrategia_cambio_t4 || !data.radar_riesgo) return;
+    const est = data.estrategia_cambio_t4;
+    const comp = data.compra_cuotas || {};
+    const esRefugio = est.accion === 'REFUGIO_DEFENSIVO';
+    const esAtaque = est.accion === 'CAMBIO_AGRESIVO';
+    const esCompraFuerte = (comp.buy_score || 0) >= 70;
+
+    if (!esRefugio && !esAtaque && !esCompraFuerte) return;
+
+    const hoyKey = est.fecha_solicitud || new Date().toISOString().slice(0, 10);
+    const sigKey = `${hoyKey}_${est.fondo_actual}_${est.accion}_${esCompraFuerte ? 'BUY' : 'STD'}`;
+    try {
+      if (localStorage.getItem('afp_last_tactical_alert_key') === sigKey) return;
+      localStorage.setItem('afp_last_tactical_alert_key', sigKey);
+    } catch (e) {}
+
+    const titulo = esRefugio
+      ? `🛡️ Alerta de Refugio AFP: Fondo ${est.fondo_actual} → ${est.fondo_sugerido}`
+      : esAtaque
+        ? `🚀 Oportunidad Alcista AFP: Fondo ${est.fondo_actual} → ${est.fondo_sugerido}`
+        : `🎯 Oportunidad de Compra de Cuotas (Fondo ${est.fondo_actual})`;
+
+    const cuerpo = `${est.explicacion_t4}\n🎯 Compra cuotas: ${comp.estado || '--'}`;
+    if (typeof showToast === 'function') {
+      showToast(titulo);
+    }
+
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification(titulo, {
+          body: cuerpo,
+          icon: esRefugio ? '/static/img/afp-hud-alert.svg' : '/static/img/afp-hud-icon.svg',
+          requireInteraction: true
+        });
+      } catch (e) {}
+    }
+
+    if (typeof notificacionesActivas === 'function' && notificacionesActivas() && typeof hablarJarvis === 'function') {
+      hablarJarvis(construirTextoVozTactico(data));
+    }
+  }
+
+  function renderResumenBarraYMini(data) {
+    if (!data) return;
+    const est = data.estrategia_cambio_t4 || {};
+    const rad = data.radar_riesgo || {};
+    const comp = data.compra_cuotas || {};
+    const rk = Math.round(rad.risk_score || 0);
+
+    if (btnNav && badgeNav) {
+      btnNav.classList.remove('danger', 'opportunity', 'warn');
+      if (est.accion === 'REFUGIO_DEFENSIVO') {
+        btnNav.classList.add('danger');
+        badgeNav.textContent = `REFUGIO → ${est.fondo_sugerido}`;
+      } else if (est.accion === 'CAMBIO_AGRESIVO') {
+        btnNav.classList.add('opportunity');
+        badgeNav.textContent = `ATAQUE → ${est.fondo_sugerido}`;
+      } else if ((comp.buy_score || 0) >= 68) {
+        btnNav.classList.add('opportunity');
+        badgeNav.textContent = `COMPRAR CUOTAS`;
+      } else if (rk >= 54) {
+        btnNav.classList.add('warn');
+        badgeNav.textContent = `RIESGO ${rk}/100`;
+      } else {
+        badgeNav.textContent = `MANTENER ${est.fondo_actual}`;
+      }
+    }
+
+    if (miniCard) {
+      miniCard.classList.remove('danger', 'opportunity');
+      if (est.accion === 'REFUGIO_DEFENSIVO') miniCard.classList.add('danger');
+      else if (est.accion === 'CAMBIO_AGRESIVO' || (comp.buy_score || 0) >= 68) miniCard.classList.add('opportunity');
+
+      if (miniTitle) miniTitle.textContent = est.titulo || `Estrategia Fondo ${est.fondo_actual}`;
+      if (miniRisk) miniRisk.textContent = `Riesgo ${rk}/100`;
+      if (miniSub) {
+        miniSub.textContent = `Materialización T+4: ${formatFechaCL(est.fecha_materializacion_t4)} · VIX ${(rad.indicadores_clave?.vix?.valor || 0).toFixed(1)}`;
+      }
+      if (miniBuy) {
+        miniBuy.textContent = `🎯 ${comp.estado || '--'} (Score ${Math.round(comp.buy_score || 0)}/100)`;
+      }
+    }
+  }
+
+  function renderModalCompleto(data) {
+    if (!data || !modal) return;
+    const rad = data.radar_riesgo || {};
+    const est = data.estrategia_cambio_t4 || {};
+    const comp = data.compra_cuotas || {};
+    const ind = rad.indicadores_clave || {};
+
+    if (selFondo && data.fondo_evaluado) selFondo.value = data.fondo_evaluado;
+
+    const elRiskScore = document.getElementById('rt-risk-score');
+    const elRiskBar = document.getElementById('rt-risk-bar');
+    const elRegime = document.getElementById('rt-regime-label');
+    const elChips = document.getElementById('rt-macro-chips');
+
+    if (elRiskScore) elRiskScore.textContent = `${rad.risk_score || 0} / 100`;
+    if (elRiskBar) elRiskBar.style.width = `${Math.min(100, Math.max(4, rad.risk_score || 0))}%`;
+    if (elRegime) elRegime.textContent = rad.regimen || '--';
+
+    if (elChips) {
+      const vixV = ind.vix?.valor !== undefined ? ind.vix.valor.toFixed(1) : '--';
+      const oroV = ind.oro?.var_5d_pct !== undefined ? `${ind.oro.var_5d_pct >= 0 ? '+' : ''}${ind.oro.var_5d_pct.toFixed(1)}%` : '--';
+      const brentV = ind.brent?.valor !== undefined ? `$${ind.brent.valor.toFixed(1)}` : '--';
+      const cobreV = ind.cobre?.valor !== undefined ? `$${ind.cobre.valor.toFixed(2)}` : '--';
+      const hygV = ind.hyg?.var_5d_pct !== undefined ? `${ind.hyg.var_5d_pct >= 0 ? '+' : ''}${ind.hyg.var_5d_pct.toFixed(1)}%` : '--';
+      elChips.innerHTML = '';
+      [
+        `VIX: ${vixV}`,
+        `Oro 5D: ${oroV}`,
+        `Brent: ${brentV}`,
+        `Cobre: ${cobreV}/lb`,
+        `Crédito HYG 5D: ${hygV}`
+      ].forEach(txt => {
+        const sp = document.createElement('span');
+        sp.className = 'rt-chip';
+        sp.textContent = txt;
+        elChips.appendChild(sp);
+      });
+    }
+
+    const elUrg = document.getElementById('rt-switch-urgency');
+    const elHead = document.getElementById('rt-action-headline');
+    const elMeta = document.getElementById('rt-t4-meta');
+    const elDesc = document.getElementById('rt-action-desc');
+
+    if (elUrg) elUrg.textContent = `Urgencia ${est.urgencia || 'BAJA'}`;
+    if (elHead) elHead.textContent = est.titulo || '--';
+    if (elMeta) {
+      const dif = est.diferencial_estimado_t4_clp || 0;
+      const difTxt = dif !== 0 ? ` · Ventaja est.: ${dif > 0 ? '+' : ''}$${Math.round(dif).toLocaleString('es-CL')} CLP` : '';
+      elMeta.textContent = `Liquidación T+4 (4 días hábiles): ${formatFechaCL(est.fecha_materializacion_t4)}${difTxt}`;
+    }
+    if (elDesc) elDesc.textContent = est.explicacion_t4 || '--';
+
+    const elBuyScore = document.getElementById('rt-buy-score');
+    const elBuyBar = document.getElementById('rt-buy-bar');
+    const elBuyState = document.getElementById('rt-buy-state');
+    const elBuyDesc = document.getElementById('rt-buy-desc');
+
+    if (elBuyScore) elBuyScore.textContent = `${comp.buy_score || 0} / 100`;
+    if (elBuyBar) elBuyBar.style.width = `${Math.min(100, Math.max(4, comp.buy_score || 0))}%`;
+    if (elBuyState) elBuyState.textContent = comp.estado || '--';
+    if (elBuyDesc) elBuyDesc.textContent = comp.mensaje || '--';
+
+    // Tabla de 5 multifondos T+4
+    const tbody = document.getElementById('rt-multifondos-tbody');
+    if (tbody && data.proyeccion_multifondos_t4) {
+      tbody.innerHTML = '';
+      ['A', 'B', 'C', 'D', 'E'].forEach(fKey => {
+        const item = data.proyeccion_multifondos_t4[fKey];
+        if (!item) return;
+        const tr = document.createElement('tr');
+        if (item.recomendado) tr.style.background = 'rgba(16, 185, 129, 0.1)';
+        const ncCls = item.nowcast_1d_pct >= 0 ? 'pos' : 'neg';
+        const t4Cls = item.proyeccion_t4_pct >= 0 ? 'pos' : 'neg';
+        const impSign = item.impacto_t4_clp >= 0 ? '+' : '';
+        const badgeEst = item.recomendado
+          ? '<span class="hist-badge-conf">SUGERIDO</span>'
+          : (fKey === data.fondo_evaluado ? '<span class="hist-badge-prov">ACTUAL</span>' : '--');
+        tr.innerHTML = `
+          <td><strong>Fondo ${fKey}</strong></td>
+          <td class="text-right ${ncCls}">${item.nowcast_1d_pct >= 0 ? '+' : ''}${item.nowcast_1d_pct.toFixed(2)}%</td>
+          <td class="text-right ${t4Cls}"><strong>${item.proyeccion_t4_pct >= 0 ? '+' : ''}${item.proyeccion_t4_pct.toFixed(2)}%</strong></td>
+          <td class="text-right ${t4Cls}">${impSign}$${Math.round(item.impacto_t4_clp).toLocaleString('es-CL')}</td>
+          <td class="text-center">${badgeEst}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    // Gatillos cuantitativos
+    const trigList = document.getElementById('rt-triggers-list');
+    if (trigList) {
+      trigList.innerHTML = '';
+      (rad.gatillos || []).forEach(g => {
+        const li = document.createElement('li');
+        li.textContent = g;
+        trigList.appendChild(li);
+      });
+    }
+
+    // Noticias RSS en línea
+    const newsBadge = document.getElementById('rt-news-badge');
+    const newsList = document.getElementById('rt-news-list');
+    const noticias = data.noticias_riesgo || {};
+    if (newsBadge) newsBadge.textContent = noticias.sesgo_noticias || 'En línea';
+    if (newsList) {
+      newsList.innerHTML = '';
+      const tits = noticias.titulares || [];
+      if (tits.length === 0) {
+        newsList.innerHTML = '<div style="opacity:0.7;font-size:0.74rem;">Sin titulares recientes disponibles.</div>';
+      } else {
+        tits.forEach(n => {
+          const a = document.createElement('a');
+          a.className = 'rt-news-item';
+          a.href = n.url || '#';
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+
+          const titleSpan = document.createElement('span');
+          titleSpan.className = 'rt-news-title';
+          titleSpan.textContent = n.titulo;
+
+          const metaDiv = document.createElement('div');
+          metaDiv.className = 'rt-news-meta';
+          const srcSpan = document.createElement('span');
+          srcSpan.textContent = `${n.fuente} · ${n.fecha_pub || ''}`;
+          const impSpan = document.createElement('span');
+          impSpan.textContent = n.impacto.replace(/_/g, ' ');
+          impSpan.style.color = n.impacto === 'RIESGO_GEOPOLITICO_ALTO' ? '#f87171'
+            : (n.impacto === 'CAUTELA_MACRO' ? '#fbbf24' : (n.impacto === 'VIENTO_A_FAVOR' ? '#34d399' : '#94a3b8'));
+
+          metaDiv.appendChild(srcSpan);
+          metaDiv.appendChild(impSpan);
+          a.appendChild(titleSpan);
+          a.appendChild(metaDiv);
+          newsList.appendChild(a);
+        });
+      }
+    }
+  }
+
+  window.actualizarRadarTacticoEnVivo = async function(fondoOverride, forceRefresh = false) {
+    try {
+      const fTarget = (lastInversionConfig && lastInversionConfig.fondo)
+        ? lastInversionConfig.fondo
+        : (fondoOverride || (typeof currentFondo !== 'undefined' ? currentFondo : 'B'));
+      const params = new URLSearchParams();
+      if (fTarget) params.set('fondo', fTarget);
+      if (lastInversionSaldoClp && lastInversionSaldoClp > 0) params.set('saldo_clp', lastInversionSaldoClp);
+      if (forceRefresh) params.set('refresh', 'true');
+
+      const res = await fetch(`/api/estrategia/radar?${params.toString()}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      lastRadarData = data;
+      renderResumenBarraYMini(data);
+      if (modal && !modal.classList.contains('hidden')) {
+        renderModalCompleto(data);
+      }
+      evaluarAlertaProactiva(data);
+    } catch (e) {
+      console.warn('Error actualizando radar táctico:', e);
+    }
+  };
+
+  async function abrirModalRadar() {
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    if (lastRadarData) {
+      renderModalCompleto(lastRadarData);
+    } else {
+      await window.actualizarRadarTacticoEnVivo(typeof currentFondo !== 'undefined' ? currentFondo : 'B', false);
+    }
+  }
+
+  if (btnNav) btnNav.addEventListener('click', abrirModalRadar);
+  if (miniCard) miniCard.addEventListener('click', abrirModalRadar);
+  if (btnClose && modal) {
+    btnClose.addEventListener('click', () => modal.classList.add('hidden'));
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) modal.classList.add('hidden');
+    });
+  }
+  if (selFondo) {
+    selFondo.addEventListener('change', async () => {
+      const params = new URLSearchParams({ fondo: selFondo.value });
+      if (lastInversionSaldoClp && lastInversionSaldoClp > 0) params.set('saldo_clp', lastInversionSaldoClp);
+      const res = await fetch(`/api/estrategia/radar?${params.toString()}`);
+      if (res.ok) {
+        lastRadarData = await res.json();
+        renderModalCompleto(lastRadarData);
+      }
+    });
+  }
+  if (btnVoice) {
+    btnVoice.addEventListener('click', () => {
+      if (lastRadarData && typeof hablarJarvis === 'function') {
+        hablarJarvis(construirTextoVozTactico(lastRadarData));
+      }
+    });
+  }
+  if (btnExport) {
+    btnExport.addEventListener('click', () => {
+      const f = selFondo ? selFondo.value : '';
+      window.location.href = `/api/estrategia/historial/export${f ? '?fondo=' + encodeURIComponent(f) : ''}`;
     });
   }
 })();

@@ -1,104 +1,117 @@
 @echo off
-chcp 65001 >nul
-setlocal EnableDelayedExpansion
+setlocal EnableExtensions
+title AFP Monitor Chile - Instalador y Lanzador Automatico
 cd /d "%~dp0"
 
 echo ============================================================
-echo   AFP Monitor Chile - Despliegue Automatico (Windows)
+echo   AFP Monitor Chile - FastAPI + Uvicorn ASGI - v2.0.0
 echo ============================================================
 echo.
 
-REM 0. Verificar si Python 3 esta instalado; si no, instalarlo con winget
-set "PY_CMD="
-where python >nul 2>&1 && (
-    python --version >nul 2>&1 && set "PY_CMD=python"
-)
-if not defined PY_CMD (
-    where py >nul 2>&1 && (
-        py -3 --version >nul 2>&1 && set "PY_CMD=py -3"
-    )
-)
-if not defined PY_CMD (
-    for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
-        if exist "%%D\python.exe" set "PY_CMD=%%D\python.exe"
-    )
+REM 0. Si el monitor ya esta corriendo en 127.0.0.1:8000, abrir directo el navegador
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8000/api/status' -UseBasicParsing -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }"
+if %errorlevel%==0 (
+    echo [OK] AFP Monitor Chile ya se encuentra activo en http://127.0.0.1:8000
+    echo [INFO] Abriendo el navegador...
+    start "" "http://127.0.0.1:8000"
+    timeout /t 2 /nobreak >nul
+    exit /b 0
 )
 
-if not defined PY_CMD (
-    echo [0/4] Python 3 no detectado. Intentando instalar Python 3.12 via winget...
-    where winget >nul 2>&1
-    if errorlevel 1 (
-        echo [ERROR] No se encontro Python 3 ni winget en este equipo.
-        echo         Descarga Python 3.12 desde https://www.python.org/downloads/
-        echo         ^(Marca la casilla "Add Python to PATH" durante la instalacion^).
-        pause
-        exit /b 1
-    )
-    winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
-    if errorlevel 1 (
-        echo [ERROR] No se pudo instalar Python automaticamente con winget.
-        echo         Instalalo manualmente desde https://www.python.org/downloads/
-        pause
-        exit /b 1
-    )
-    for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
-        if exist "%%D\python.exe" (
-            set "PY_CMD=%%D\python.exe"
-            set "PATH=%%D;%%D\Scripts;!PATH!"
-        )
-    )
-    if not defined PY_CMD (
-        echo [AVISO] Python instalado. Cierra esta ventana y vuelve a ejecutar iniciar_afp_monitor.bat.
-        pause
-        exit /b 0
-    )
+REM 1. Elegir Python: primero entorno local .venv o .python, luego Python del sistema
+set "VENV_PY="
+
+if exist "%~dp0.venv\Scripts\python.exe" set "VENV_PY=%~dp0.venv\Scripts\python.exe"
+if not defined VENV_PY if exist "%~dp0.python\python.exe" set "VENV_PY=%~dp0.python\python.exe"
+if defined VENV_PY goto CHECK_DEPS
+
+set "SYS_PY="
+call :FIND_SYSTEM_PYTHON
+if not defined SYS_PY goto INSTALL_PORTABLE_PYTHON
+
+echo [OK] Python del sistema detectado: "%SYS_PY%"
+echo [INFO] Creando entorno virtual local .venv ...
+"%SYS_PY%" -m venv "%~dp0.venv"
+if exist "%~dp0.venv\Scripts\python.exe" set "VENV_PY=%~dp0.venv\Scripts\python.exe"
+if defined VENV_PY goto CHECK_DEPS
+
+:INSTALL_PORTABLE_PYTHON
+echo [INFO] Descargando Python 3.12 Portable en .python sin permisos de administrador...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; $pyDir = Join-Path '%~dp0' '.python'; $zipPath = Join-Path $env:TEMP 'python-3.12.8-embed-amd64.zip'; $pipScript = Join-Path $env:TEMP 'get-pip.py'; New-Item -ItemType Directory -Force -Path $pyDir | Out-Null; Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip' -OutFile $zipPath -UseBasicParsing; Expand-Archive -Path $zipPath -DestinationPath $pyDir -Force; $pth = Join-Path $pyDir 'python312._pth'; if (Test-Path $pth) { (Get-Content $pth) -replace '#import site','import site' | Set-Content $pth -Encoding ASCII }; Invoke-WebRequest -Uri 'https://bootstrap.pypa.io/get-pip.py' -OutFile $pipScript -UseBasicParsing; & (Join-Path $pyDir 'python.exe') $pipScript --no-warn-script-location; Remove-Item $zipPath, $pipScript -Force -ErrorAction SilentlyContinue"
+if exist "%~dp0.python\python.exe" set "VENV_PY=%~dp0.python\python.exe"
+
+if not defined VENV_PY (
+    echo [ERROR] No se pudo preparar el entorno Python. Verifica tu conexion a internet.
+    pause
+    exit /b 1
 )
 
-echo [OK] Python detectado: %PY_CMD%
-
-REM 1. Crear entorno virtual (.venv) e instalar dependencias si no existe
-if not exist ".venv\Scripts\python.exe" (
-    echo [1/4] Creando entorno virtual .venv...
-    %PY_CMD% -m venv .venv
-    if errorlevel 1 (
-        echo [ERROR] No se pudo crear .venv.
-        pause
-        exit /b 1
-    )
-    echo [2/4] Instalando dependencias desde requirements.txt...
-    ".venv\Scripts\python.exe" -m pip install --upgrade pip >nul 2>&1
-    ".venv\Scripts\python.exe" -m pip install -r requirements.txt
-    if errorlevel 1 (
-        echo [ERROR] Fallo la instalacion de dependencias.
-        pause
-        exit /b 1
-    )
-) else (
-    echo [1/4] Entorno virtual .venv detectado.
-    echo [2/4] Verificando dependencias...
-    ".venv\Scripts\python.exe" -m pip install -q -r requirements.txt
+:CHECK_DEPS
+echo [INFO] Verificando dependencias...
+"%VENV_PY%" -c "import fastapi, uvicorn, pydantic, requests, bs4, openpyxl" >nul 2>&1
+if not errorlevel 1 (
+    echo [OK] Todas las dependencias listas.
+    goto SYNC_DB
 )
 
-REM 2. Inicializar BD y verificar si requiere carga historica 2020-anio actual
-echo [3/4] Verificando base de datos local...
-".venv\Scripts\python.exe" -c "import sqlite3; from src.database import init_db, DEFAULT_DB_PATH; init_db(); conn = sqlite3.connect(DEFAULT_DB_PATH); count = conn.execute('SELECT COUNT(*) FROM valores_cuota').fetchone()[0]; conn.close(); exit(0 if count > 0 else 2)"
+echo [INFO] Instalando requerimientos desde requirements.txt...
+"%VENV_PY%" -m pip install --upgrade pip --no-warn-script-location
+"%VENV_PY%" -m pip install -r "%~dp0requirements.txt" --no-warn-script-location
+if errorlevel 1 (
+    echo [ERROR] Fallo la instalacion de dependencias.
+    pause
+    exit /b 1
+)
+
+:SYNC_DB
+echo [INFO] Verificando base de datos local...
+"%VENV_PY%" -c "import sqlite3; from src.database import init_db, DEFAULT_DB_PATH; init_db(); conn = sqlite3.connect(DEFAULT_DB_PATH); count = conn.execute('SELECT COUNT(*) FROM valores_cuota').fetchone()[0]; conn.close(); exit(0 if count > 0 else 2)"
 if errorlevel 2 (
-    echo       Base de datos vacia. Descargando historico 2020-actualidad ^(Fondos A-E^)...
-    ".venv\Scripts\python.exe" -c "from datetime import datetime; from src.database import init_db; from src.scraper import extraer_historico_csv, extraer_todos_los_fondos_dia; from src.repository import upsert_cuotas, sincronizar_historial_inversion; init_db(); y = datetime.now().year; [upsert_cuotas(extraer_historico_csv(f, 2020, y)) for f in ['A','B','C','D','E']]; reg = extraer_todos_los_fondos_dia(); upsert_cuotas(reg) if reg else None; sincronizar_historial_inversion(); print(f'      Historico 2020-{y} cargado correctamente.')"
+    echo [INFO] Base de datos vacia. Descargando historico 2020-actualidad ^(Fondos A-E^)...
+    "%VENV_PY%" -c "from datetime import datetime; from src.database import init_db; from src.scraper import extraer_historico_csv, extraer_todos_los_fondos_dia; from src.repository import upsert_cuotas, sincronizar_historial_inversion; init_db(); y = datetime.now().year; [upsert_cuotas(extraer_historico_csv(f, 2020, y)) for f in ['A','B','C','D','E']]; reg = extraer_todos_los_fondos_dia(); upsert_cuotas(reg) if reg else None; sincronizar_historial_inversion(); print(f'[OK] Historico 2020-{y} cargado correctamente.')"
 ) else if errorlevel 1 (
     echo [ERROR] No se pudo inicializar o consultar la base de datos.
     pause
     exit /b 1
 ) else (
-    echo       Base de datos con datos historicos. Sincronizando anio actual desde SP...
-    ".venv\Scripts\python.exe" -c "from datetime import datetime; from src.scraper import extraer_historico_csv, extraer_todos_los_fondos_dia; from src.repository import upsert_cuotas, sincronizar_historial_inversion; y = datetime.now().year; [upsert_cuotas(extraer_historico_csv(f, y, y)) for f in ['A','B','C','D','E']]; reg = extraer_todos_los_fondos_dia(); upsert_cuotas(reg) if reg else None; sincronizar_historial_inversion(); print(f'      Anio {y} y ultimo dia sincronizados ({len(reg) if reg else 0} registros hoy).')"
+    echo [INFO] Sincronizando anio actual desde SP...
+    "%VENV_PY%" -c "from datetime import datetime; from src.scraper import extraer_historico_csv, extraer_todos_los_fondos_dia; from src.repository import upsert_cuotas, sincronizar_historial_inversion; y = datetime.now().year; [upsert_cuotas(extraer_historico_csv(f, y, y)) for f in ['A','B','C','D','E']]; reg = extraer_todos_los_fondos_dia(); upsert_cuotas(reg) if reg else None; sincronizar_historial_inversion(); print(f'[OK] Anio {y} y ultimo dia sincronizados ({len(reg) if reg else 0} registros hoy).')"
 )
 
-REM 3. Esperar a que el servidor responda antes de abrir el navegador y levantar Uvicorn
-echo [4/4] Iniciando servidor en http://127.0.0.1:8000 ...
-echo       (Deja esta ventana abierta mientras uses la aplicacion)
+:START_SERVER
 echo.
-start "" /B powershell -NoProfile -Command "for($i=0;$i -lt 30;$i++){try{if((Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8000/api/status' -TimeoutSec 1).StatusCode -eq 200){Start-Process 'http://127.0.0.1:8000';break}}catch{};Start-Sleep -Milliseconds 500}"
-".venv\Scripts\python.exe" -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+echo [INFO] Iniciando AFP Monitor Chile en http://127.0.0.1:8000 ...
+echo [INFO] Presiona CTRL+C en esta ventana para detener el servidor.
+echo.
 
-pause
+start "" /B powershell -NoProfile -Command "for($i=0;$i -lt 30;$i++){try{if((Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8000/api/status' -TimeoutSec 1).StatusCode -eq 200){Start-Process 'http://127.0.0.1:8000';break}}catch{};Start-Sleep -Milliseconds 500}"
+"%VENV_PY%" -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+
+if errorlevel 1 (
+    echo.
+    echo [ERROR] El servidor se detuvo con errores.
+    pause
+)
+exit /b 0
+
+:FIND_SYSTEM_PYTHON
+python -c "import sys; assert sys.version_info >= (3, 10)" >nul 2>&1
+if %errorlevel%==0 (
+    for /f "delims=" %%I in ('python -c "import sys; print(sys.executable)"') do set "SYS_PY=%%I"
+    exit /b 0
+)
+py -3 -c "import sys; assert sys.version_info >= (3, 10)" >nul 2>&1
+if %errorlevel%==0 (
+    for /f "delims=" %%I in ('py -3 -c "import sys; print(sys.executable)"') do set "SYS_PY=%%I"
+    exit /b 0
+)
+for /d %%D in ("%LocalAppData%\Programs\Python\Python31*" "C:\Program Files\Python31*") do (
+    if exist "%%~D\python.exe" (
+        "%%~D\python.exe" -c "import sys; assert sys.version_info >= (3, 10)" >nul 2>&1
+        if %errorlevel%==0 (
+            set "SYS_PY=%%~D\python.exe"
+            exit /b 0
+        )
+    )
+)
+exit /b 0

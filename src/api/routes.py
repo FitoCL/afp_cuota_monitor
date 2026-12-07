@@ -622,3 +622,138 @@ def exportar_factor_mercado_xlsx(
             "Cache-Control": "no-store"
         }
     )
+
+
+@router.get("/estrategia/radar")
+def obtener_radar_estrategia_tactica(
+    fondo: Optional[str] = Query(default=None, description="Fondo base a evaluar (A-E)"),
+    saldo_clp: Optional[float] = Query(default=None, description="Saldo en pesos para simular impacto T+4"),
+    refresh: bool = Query(default=False)
+) -> Dict[str, Any]:
+    """
+    Evalúa en línea el riesgo geopolítico/macro global (VIX, Oro, Brent, Cobre, Crédito HYG,
+    Tasas US10Y y Noticias RSS), recomienda refugio o ataque considerando los 4 días hábiles (T+4),
+    e identifica el mejor momento de compra de cuotas.
+    """
+    from src.predictor import evaluar_estrategia_tactica_t4, CHILE_TZ
+    from src.repository import guardar_alerta_tactica
+
+    # Si no se especifica fondo/saldo, intentar heredar de Mi Inversión activa
+    fondo_eval = fondo.upper() if (fondo and fondo.upper() in FONDOS) else None
+    saldo_eval = saldo_clp
+
+    if not fondo_eval or not saldo_eval:
+        for t_inv in ("obligatorio", "apv", "cuenta2"):
+            seg = _calcular_inversion_con_nowcast(tipo=t_inv)
+            if seg.get("configurada") and seg.get("seguimiento"):
+                if not fondo_eval:
+                    fondo_eval = seg["seguimiento"]["fondo"]
+                if not saldo_eval:
+                    saldo_eval = seg["seguimiento"]["saldo_actual_clp"]
+                break
+
+    if not fondo_eval:
+        fondo_eval = "B"
+
+    evaluacion = evaluar_estrategia_tactica_t4(
+        fondo_actual=fondo_eval,
+        saldo_clp=saldo_eval,
+        force_refresh=refresh
+    )
+    try:
+        hoy_cl = datetime.now(CHILE_TZ).strftime("%Y-%m-%d")
+        guardar_alerta_tactica(hoy_cl, evaluacion)
+    except Exception:
+        pass
+    return evaluacion
+
+
+@router.get("/estrategia/historial")
+def obtener_historial_estrategia(
+    fondo: Optional[str] = Query(default=None),
+    limite: int = Query(default=90, ge=1, le=365)
+) -> Dict[str, Any]:
+    from src.repository import get_historial_alertas_tacticas
+    regs = get_historial_alertas_tacticas(fondo=fondo, limite=limite)
+    return {"total": len(regs), "registros": regs}
+
+
+@router.get("/estrategia/historial/export")
+def exportar_historial_estrategia_xlsx(
+    fondo: Optional[str] = Query(default=None)
+):
+    """Exporta a Excel (.xlsx) el historial de señales tácticas T+4 y compra de cuotas."""
+    from io import BytesIO
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from src.repository import get_historial_alertas_tacticas
+
+    regs = get_historial_alertas_tacticas(fondo=fondo, limite=365)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Alertas Tacticas T+4"
+
+    headers = [
+        "Fecha", "Fondo Base", "Acción Táctica", "Fondo Sugerido",
+        "Materialización (T+4)", "Riesgo Global (0-100)", "Score Compra (0-100)",
+        "Estado Compra Cuotas", "VIX", "Petróleo Brent (USD)", "Resumen Táctico"
+    ]
+    ws.append(headers)
+    header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+    header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    for col_idx in range(1, len(headers) + 1):
+        c = ws.cell(row=1, column=col_idx)
+        c.fill = header_fill
+        c.font = header_font
+        c.alignment = Alignment(horizontal="center")
+
+    def _fmt_f(iso_s: Optional[str]) -> str:
+        if not iso_s or "-" not in iso_s:
+            return iso_s or "--"
+        p = iso_s.split("-")
+        return f"{p[2]}-{p[1]}-{p[0]}" if len(p) == 3 else iso_s
+
+    for r in regs:
+        ws.append([
+            _fmt_f(r.get("fecha")),
+            f"Fondo {r.get('fondo_actual')}",
+            r.get("accion"),
+            f"Fondo {r.get('fondo_sugerido')}",
+            _fmt_f(r.get("fecha_materializacion_t4")),
+            r.get("risk_score"),
+            r.get("buy_score"),
+            r.get("senal_compra"),
+            r.get("vix_nivel"),
+            r.get("brent_precio"),
+            r.get("resumen_ejecutivo")
+        ])
+        r_idx = ws.max_row
+        # Colorear Riesgo Global: alto (>=62) en rojo, bajo (<=38) en verde
+        rk = r.get("risk_score") or 0
+        if rk >= 62:
+            _style_delta_cell(ws.cell(row=r_idx, column=6), -rk, is_pct=False)
+            ws.cell(row=r_idx, column=6).value = rk
+        elif rk <= 38:
+            _style_delta_cell(ws.cell(row=r_idx, column=6), rk, is_pct=False)
+        # Colorear Score Compra: alto (>=68) en verde
+        bs = r.get("buy_score") or 0
+        if bs >= 68:
+            _style_delta_cell(ws.cell(row=r_idx, column=7), bs, is_pct=False)
+
+    for col in ws.columns:
+        max_len = min(55, max(len(str(cell.value or "")) for cell in col))
+        ws.column_dimensions[col[0].column_letter].width = max(max_len + 3, 12)
+
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    tag = (fondo or "todos").lower()
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="afp_alertas_tacticas_t4_{tag}.xlsx"',
+            "Cache-Control": "no-store"
+        }
+    )

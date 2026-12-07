@@ -6,8 +6,8 @@ from typing import Optional
 
 from src.database import init_db
 from src.scraper import extraer_todos_los_fondos_dia, FONDOS
-from src.repository import upsert_cuotas, sincronizar_historial_inversion, guardar_prediccion_nowcast
-from src.predictor import get_factores_mercado_en_vivo, estimar_nowcast_fondo
+from src.repository import upsert_cuotas, sincronizar_historial_inversion, guardar_prediccion_nowcast, guardar_alerta_tactica
+from src.predictor import get_factores_mercado_en_vivo, estimar_nowcast_fondo, evaluar_estrategia_tactica_t4
 
 logger = logging.getLogger("afp_scheduler")
 CHILE_TZ = ZoneInfo("America/Santiago")
@@ -99,6 +99,8 @@ class AutoSyncScheduler:
                             try:
                                 nc = estimar_nowcast_fondo(f, data)
                                 await loop.run_in_executor(None, guardar_prediccion_nowcast, fecha_hoy_cl, nc, data)
+                                ev = await loop.run_in_executor(None, evaluar_estrategia_tactica_t4, f, None, False)
+                                await loop.run_in_executor(None, guardar_alerta_tactica, fecha_hoy_cl, ev)
                             except Exception:
                                 pass
                         self._last_nowcast_saved_date = fecha_hoy_cl

@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
   
   <!-- Estilos Obsidian HUD -->
-  <link rel="stylesheet" href="/static/css/style.css?v=1.0.6">
+  <link rel="stylesheet" href="/static/css/style.css?v=1.0.8">
 
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -38,6 +38,13 @@
     </div>
 
     <div class="nav-actions">
+      <!-- Botón Estrategia Táctica T+4 y Radar Geopolítico -->
+      <button id="btn-open-radar-tactico" class="btn btn-hud-tactical" type="button" title="Asesor Táctico T+4: Refugio, Cambio de Fondo, Compra de Cuotas y Riesgo Global">
+        <i class="fa-solid fa-shield-halved"></i>
+        <span>Estrategia T+4</span>
+        <span id="nav-tactical-badge" class="alert-count-pill">Analizando</span>
+      </button>
+
       <!-- Botón abrir Simulador de Riesgo y Nowcasting -->
       <button id="btn-open-simulador" class="btn btn-hud-alert" type="button" title="Simulador Predictivo de Pérdidas y Mercados Externos">
         <i class="fa-solid fa-radar"></i>
@@ -470,6 +477,16 @@
               <span class="signal-pct" id="sidebar-signal-pct">--%</span>
             </div>
             <p class="signal-desc" id="sidebar-signal-desc">Evaluando bolsas globales, dólar y renta fija.</p>
+          </div>
+
+          <!-- Tarjeta Resumen Asesor Táctico T+4 & Compra de Cuotas -->
+          <div class="tactical-mini-card clickable" id="sidebar-tactical-card" title="Clic para abrir el Radar Global, Estrategia T+4 y Compra de Cuotas">
+            <div class="tactical-mini-top">
+              <span class="tactical-mini-title" id="tactical-mini-title"><i class="fa-solid fa-compass"></i> Estrategia T+4: Analizando...</span>
+              <span class="badge" id="tactical-mini-risk">Riesgo --/100</span>
+            </div>
+            <div class="tactical-mini-sub" id="tactical-mini-sub">Evaluando VIX, Oro, Petróleo, Crédito y ventana de 4 días hábiles...</div>
+            <div class="tactical-mini-buy" id="tactical-mini-buy">🎯 Compra de cuotas: calculando descuento...</div>
           </div>
 
           <div class="sidebar-sub-header">
@@ -1003,10 +1020,121 @@
     </div>
   </div>
 
+  <!-- MODAL RADAR GLOBAL, ESTRATEGIA TÁCTICA T+4 & COMPRA DE CUOTAS -->
+  <div id="modal-radar-tactico" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-rt-title">
+    <div class="modal-card modal-sim-wide" style="max-width: 1080px;">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="kpi-icon cyan" style="width: 34px; height: 34px; font-size: 0.95rem;">
+            <i class="fa-solid fa-shield-halved"></i>
+          </div>
+          <div>
+            <h3 id="modal-rt-title">Asesor Táctico T+4, Radar Geopolítico &amp; Compra de Cuotas</h3>
+            <span class="modal-subtitle" id="modal-rt-subtitle">Protección de capital y captura de rentabilidad considerando los 4 días hábiles de materialización AFP</span>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; flex-shrink: 0;">
+          <select id="rt-select-fondo" class="form-select-hud" title="Fondo actual a evaluar">
+            <option value="A">Fondo Base: A</option>
+            <option value="B">Fondo Base: B</option>
+            <option value="C">Fondo Base: C</option>
+            <option value="D">Fondo Base: D</option>
+            <option value="E">Fondo Base: E</option>
+          </select>
+          <button id="btn-rt-voice" class="btn-hud-history btn-chart-hist" type="button" title="Escuchar diagnóstico táctico por voz J.A.R.V.I.S.">
+            <i class="fa-solid fa-volume-high"></i> Voz
+          </button>
+          <button id="btn-export-rt-xlsx" class="btn-excel-export" type="button" title="Exportar registro de alertas tácticas a Excel (.xlsx)">
+            <i class="fa-solid fa-file-excel"></i>
+            <span>Exportar .xlsx</span>
+          </button>
+          <button class="btn-close-modal" id="btn-close-radar-tactico" type="button" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+      </div>
+
+      <div class="modal-body" style="max-height: 80vh; overflow-y: auto;">
+        <!-- 3 TARJETAS SUPERIORES: RIESGO GLOBAL | CAMBIO DE FONDO T+4 | COMPRA DE CUOTAS -->
+        <div class="rt-top-cards-grid">
+          <!-- 1. Termómetro de Riesgo Global -->
+          <div class="rt-card" id="rt-card-risk">
+            <div class="rt-card-head">
+              <span><i class="fa-solid fa-globe"></i> Riesgo Sistémico &amp; Geopolítico</span>
+              <strong id="rt-risk-score" class="rt-score-pill">-- / 100</strong>
+            </div>
+            <div class="rt-progress-track">
+              <div class="rt-progress-bar" id="rt-risk-bar" style="width: 0%;"></div>
+            </div>
+            <div class="rt-regime-label" id="rt-regime-label">Analizando mercados...</div>
+            <div class="rt-macro-chips" id="rt-macro-chips"></div>
+          </div>
+
+          <!-- 2. Recomendación de Cambio de Fondo (T+4) -->
+          <div class="rt-card rt-card-highlight" id="rt-card-switch">
+            <div class="rt-card-head">
+              <span><i class="fa-solid fa-right-left"></i> Decisión Cambio de Fondo (T+4)</span>
+              <span class="badge" id="rt-switch-urgency">--</span>
+            </div>
+            <div class="rt-action-headline" id="rt-action-headline">--</div>
+            <div class="rt-t4-meta" id="rt-t4-meta">Materialización estimada (4 días hábiles): --</div>
+            <p class="rt-card-desc" id="rt-action-desc">--</p>
+          </div>
+
+          <!-- 3. Mejor Momento para Comprar Cuotas (APV / Cuenta 2) -->
+          <div class="rt-card" id="rt-card-buy">
+            <div class="rt-card-head">
+              <span><i class="fa-solid fa-coins"></i> Compra de Cuotas (APV / Cta 2)</span>
+              <strong id="rt-buy-score" class="rt-score-pill">-- / 100</strong>
+            </div>
+            <div class="rt-progress-track">
+              <div class="rt-progress-bar buy-bar" id="rt-buy-bar" style="width: 0%;"></div>
+            </div>
+            <div class="rt-regime-label" id="rt-buy-state">--</div>
+            <p class="rt-card-desc" id="rt-buy-desc">--</p>
+          </div>
+        </div>
+
+        <!-- FILA INFERIOR: PROYECCIÓN 5 MULTIFONDOS T+4 + NOTICIAS Y GATILLOS EN VIVO -->
+        <div class="rt-bottom-grid">
+          <div class="rt-panel">
+            <h4 class="rt-panel-title"><i class="fa-solid fa-layer-group"></i> Escenario Proyectado a 4 Días Hábiles (T+4) sobre tu Saldo</h4>
+            <div class="hist-table-wrap" style="max-height: 270px;">
+              <table class="modal-table hist-table">
+                <thead>
+                  <tr>
+                    <th>Multifondo</th>
+                    <th class="text-right">Nowcast 1D</th>
+                    <th class="text-right">Proy. T+4</th>
+                    <th class="text-right">Impacto Est. (CLP)</th>
+                    <th class="text-center">Estrategia</th>
+                  </tr>
+                </thead>
+                <tbody id="rt-multifondos-tbody"></tbody>
+              </table>
+            </div>
+            <div class="rt-triggers-box">
+              <h5><i class="fa-solid fa-bolt"></i> Gatillos Cuantitativos Detectados Hoy</h5>
+              <ul id="rt-triggers-list"></ul>
+            </div>
+          </div>
+
+          <div class="rt-panel">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <h4 class="rt-panel-title" style="margin:0;"><i class="fa-solid fa-satellite-dish"></i> Radar de Conflictos, Fed &amp; Bolsas en Línea</h4>
+              <span class="badge" id="rt-news-badge" style="white-space:nowrap; flex-shrink:0;">--</span>
+            </div>
+            <div class="rt-news-list" id="rt-news-list">
+              <div style="opacity:0.7; font-size:0.75rem;">Consultando titulares globales en tiempo real...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- TOAST NOTIFICACIÓN -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- SCRIPT CLIENTE HUD -->
-  <script src="/static/js/app.js?v=1.0.13"></script>
+  <script src="/static/js/app.js?v=1.0.15"></script>
 </body>
 </html>

@@ -856,3 +856,71 @@ def get_historial_cuotas_tabla(
             "afps_disponibles": afps_disp,
             "registros": enriched[:limit]
         }
+
+
+def guardar_alerta_tactica(fecha: str, evaluacion: Dict[str, Any], db_path=None) -> None:
+    """Guarda o actualiza en SQLite la señal táctica T+4 y de compra de cuotas del día."""
+    est = evaluacion.get("estrategia_cambio_t4", {})
+    rad = evaluacion.get("radar_riesgo", {})
+    comp = evaluacion.get("compra_cuotas", {})
+    ind = rad.get("indicadores_clave", {})
+    fondo_act = est.get("fondo_actual") or evaluacion.get("fondo_evaluado") or "B"
+
+    sql = """
+        INSERT INTO alertas_tacticas (
+            fecha, fondo_actual, accion, urgencia, fondo_sugerido,
+            fecha_materializacion_t4, risk_score, buy_score, senal_compra,
+            vix_nivel, brent_precio, oro_var_1d, cobre_var_1d, resumen_ejecutivo, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(fecha, fondo_actual) DO UPDATE SET
+            accion = excluded.accion,
+            urgencia = excluded.urgencia,
+            fondo_sugerido = excluded.fondo_sugerido,
+            fecha_materializacion_t4 = excluded.fecha_materializacion_t4,
+            risk_score = excluded.risk_score,
+            buy_score = excluded.buy_score,
+            senal_compra = excluded.senal_compra,
+            vix_nivel = excluded.vix_nivel,
+            brent_precio = excluded.brent_precio,
+            oro_var_1d = excluded.oro_var_1d,
+            cobre_var_1d = excluded.cobre_var_1d,
+            resumen_ejecutivo = excluded.resumen_ejecutivo,
+            updated_at = datetime('now');
+    """
+    kwargs = {"db_path": db_path} if db_path else {}
+    with get_db_connection(**kwargs) as conn:
+        conn.execute(sql, (
+            fecha,
+            fondo_act,
+            est.get("accion", "MANTENER"),
+            est.get("urgencia", "BAJA"),
+            est.get("fondo_sugerido", fondo_act),
+            est.get("fecha_materializacion_t4"),
+            rad.get("risk_score", 0.0),
+            comp.get("buy_score", 0.0),
+            comp.get("estado", "--"),
+            (ind.get("vix") or {}).get("valor"),
+            (ind.get("brent") or {}).get("valor"),
+            (ind.get("oro") or {}).get("var_1d_pct"),
+            (ind.get("cobre") or {}).get("var_5d_pct"),
+            est.get("explicacion_t4", "")
+        ))
+        conn.commit()
+
+
+def get_historial_alertas_tacticas(fondo: Optional[str] = None, limite: int = 90, db_path=None) -> List[Dict[str, Any]]:
+    """Obtiene el historial de señales tácticas T+4 y de compra de cuotas guardadas en SQLite."""
+    kwargs = {"db_path": db_path} if db_path else {}
+    with get_db_connection(**kwargs) as conn:
+        if fondo and fondo.upper() in ("A", "B", "C", "D", "E"):
+            rows = conn.execute(
+                "SELECT * FROM alertas_tacticas WHERE fondo_actual = ? ORDER BY fecha DESC, updated_at DESC LIMIT ?;",
+                (fondo.upper(), limite)
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM alertas_tacticas ORDER BY fecha DESC, fondo_actual ASC LIMIT ?;",
+                (limite,)
+            ).fetchall()
+        return [dict(r) for r in rows]

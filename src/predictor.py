@@ -1,8 +1,10 @@
 import math
 import time
 import logging
-from datetime import datetime
-from typing import Dict, Any, List, Optional
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, date
+from typing import Dict, Any, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 import requests
 
@@ -10,17 +12,25 @@ from src.database import get_db_connection
 
 logger = logging.getLogger("afp_predictor")
 
-# Ponderaciones oficiales/referenciales de cartera de Multifondos Chile
-# (Superintendencia de Pensiones - exposición aproximada por clase de activo)
+CHILE_TZ = ZoneInfo("America/Santiago")
+
+# Feriados fijos principales de Chile (MM-DD) para cálculo más realista de T+4 días hábiles
+FERIADOS_FIJOS_CL = {
+    "01-01", "05-01", "05-21", "06-20", "07-16",
+    "08-15", "09-18", "09-19", "10-31", "11-01", "12-08", "12-25"
+}
+
+# Ponderaciones oficiales/referenciales de cartera de Multifondos Chile (SP)
 CARTERAS_MULTIFONDOS = {
     "A": {
         "nombre": "Fondo A (Más Riesgoso)",
-        "rv_ext": 0.65,   # Renta Variable Extranjera (ACWI / S&P 500)
-        "rv_nac": 0.15,   # Renta Variable Nacional (ECH / IPSA)
-        "rf_ext": 0.05,   # Renta Fija Extranjera (TLT)
-        "rf_nac": 0.15,   # Renta Fija Nacional (sensible a tasas/TPM)
-        "fx_exp": 0.45,   # Exposición neta no cubierta a USD/CLP
-        "duracion_rf": 4.5
+        "rv_ext": 0.65,
+        "rv_nac": 0.15,
+        "rf_ext": 0.05,
+        "rf_nac": 0.15,
+        "fx_exp": 0.45,
+        "duracion_rf": 4.5,
+        "nivel_riesgo": 5
     },
     "B": {
         "nombre": "Fondo B (Riesgoso)",
@@ -29,7 +39,8 @@ CARTERAS_MULTIFONDOS = {
         "rf_ext": 0.08,
         "rf_nac": 0.32,
         "fx_exp": 0.32,
-        "duracion_rf": 5.0
+        "duracion_rf": 5.0,
+        "nivel_riesgo": 4
     },
     "C": {
         "nombre": "Fondo C (Intermedio)",
@@ -38,7 +49,8 @@ CARTERAS_MULTIFONDOS = {
         "rf_ext": 0.10,
         "rf_nac": 0.50,
         "fx_exp": 0.20,
-        "duracion_rf": 5.8
+        "duracion_rf": 5.8,
+        "nivel_riesgo": 3
     },
     "D": {
         "nombre": "Fondo D (Conservador)",
@@ -47,7 +59,8 @@ CARTERAS_MULTIFONDOS = {
         "rf_ext": 0.10,
         "rf_nac": 0.70,
         "fx_exp": 0.10,
-        "duracion_rf": 6.2
+        "duracion_rf": 6.2,
+        "nivel_riesgo": 2
     },
     "E": {
         "nombre": "Fondo E (Más Conservador)",
@@ -56,21 +69,59 @@ CARTERAS_MULTIFONDOS = {
         "rf_ext": 0.05,
         "rf_nac": 0.90,
         "fx_exp": 0.03,
-        "duracion_rf": 6.8
+        "duracion_rf": 6.8,
+        "nivel_riesgo": 1
     }
+}
+
+SIMBOLOS_MERCADO = {
+    "ACWI": ("Renta Variable Global (ACWI)", "ACWI"),
+    "SP500": ("S&P 500 (EE.UU.)", "%5EGSPC"),
+    "DOWJONES": ("Dow Jones Industrial (^DJI)", "%5EDJI"),
+    "ECH": ("Bolsa Chile (ECH ETF)", "ECH"),
+    "USDCLP": ("Dólar Observado (USD/CLP)", "CLP%3DX"),
+    "TLT": ("Renta Fija Global (Bonos 20Y)", "TLT"),
+    "US10Y": ("Tasa Bono Tesoro 10Y (%)", "%5ETNX"),
+    "VIX": ("Índice de Miedo / Volatilidad (^VIX)", "%5EVIX"),
+    "ORO": ("Oro Refugio Geopolítico (GC=F)", "GC%3DF"),
+    "BRENT": ("Petróleo Brent / Energía (BZ=F)", "BZ%3DF"),
+    "COBRE": ("Cobre Referencia Chile (HG=F)", "HG%3DF"),
+    "HYG": ("Crédito Corporativo High Yield (HYG)", "HYG"),
+    "DXY": ("Índice Dólar Global (DXY)", "DX-Y.NYB"),
 }
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 }
 
-# Caché en memoria simple para no saturar Yahoo Finance (TTL 55 segundos)
 _MARKET_CACHE: Dict[str, Any] = {"ts": 0, "data": None}
 CACHE_TTL_SECONDS = 55
 
+_NEWS_CACHE: Dict[str, Any] = {"ts": 0, "data": None}
+NEWS_TTL_SECONDS = 300
+
+
+def es_dia_habil_cl(d: date) -> bool:
+    if d.weekday() >= 5:
+        return False
+    if d.strftime("%m-%d") in FERIADOS_FIJOS_CL:
+        return False
+    return True
+
+
+def calcular_fecha_habil_futura(dias_habiles: int = 4, desde: Optional[date] = None) -> str:
+    """Calcula la fecha exacta en que se materializa un cambio de fondo (T+4 días hábiles en Chile)."""
+    cur = desde or datetime.now(CHILE_TZ).date()
+    contados = 0
+    while contados < dias_habiles:
+        cur += timedelta(days=1)
+        if es_dia_habil_cl(cur):
+            contados += 1
+    return cur.strftime("%Y-%m-%d")
+
 
 def _fetch_yahoo_series(symbol: str, range_str: str = "1mo") -> Optional[Dict[str, Any]]:
-    """Consulta serie diaria en Yahoo Finance y devuelve último valor y variación % diaria."""
+    """Consulta serie diaria en Yahoo Finance y devuelve último valor, variaciones y tendencia."""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range={range_str}&interval=1d"
     try:
         r = requests.get(url, headers=HEADERS, timeout=6)
@@ -78,7 +129,7 @@ def _fetch_yahoo_series(symbol: str, range_str: str = "1mo") -> Optional[Dict[st
         res = r.json()["chart"]["result"][0]
         timestamps = res.get("timestamp", [])
         closes = res["indicators"]["quote"][0].get("close", [])
-        valid = [(ts, c) for ts, c in zip(timestamps, closes) if c is not None]
+        valid = [(ts, c) for ts, c in zip(timestamps, closes) if c is not None and math.isfinite(c)]
         if len(valid) < 2:
             return None
 
@@ -86,23 +137,29 @@ def _fetch_yahoo_series(symbol: str, range_str: str = "1mo") -> Optional[Dict[st
         last_ts, last_c = valid[-1]
         var_1d = ((last_c - prev_c) / prev_c) * 100 if prev_c else 0.0
 
-        # Variación acumulada 5 días hábiles si hay datos
         ref_5d = valid[-6][1] if len(valid) >= 6 else valid[0][1]
         var_5d = ((last_c - ref_5d) / ref_5d) * 100 if ref_5d else 0.0
+
+        vals_all = [x[1] for x in valid]
+        sma_5 = sum(vals_all[-5:]) / min(len(vals_all), 5)
+        sma_20 = sum(vals_all[-20:]) / min(len(vals_all), 20)
 
         meta = res.get("meta", {})
         tz_name = "America/Santiago" if "CLP" in symbol.upper() else meta.get("exchangeTimezoneName", "America/New_York")
         try:
             tz = ZoneInfo(tz_name)
         except Exception:
-            tz = ZoneInfo("America/Santiago")
+            tz = CHILE_TZ
 
         return {
-            "symbol": symbol,
+            "symbol": symbol.replace("%5E", "^").replace("%3D", "="),
             "precio": round(last_c, 4),
             "prev_cierre": round(prev_c, 4),
             "var_1d_pct": round(var_1d, 3),
             "var_5d_pct": round(var_5d, 3),
+            "sma_5": round(sma_5, 4),
+            "sma_20": round(sma_20, 4),
+            "tendencia_alcista": sma_5 >= sma_20,
             "fecha": datetime.fromtimestamp(last_ts, tz).strftime("%Y-%m-%d"),
             "closes": [round(x[1], 4) for x in valid[-30:]],
             "fechas": [datetime.fromtimestamp(x[0], tz).strftime("%Y-%m-%d") for x in valid[-30:]]
@@ -114,34 +171,28 @@ def _fetch_yahoo_series(symbol: str, range_str: str = "1mo") -> Optional[Dict[st
 
 def get_factores_mercado_en_vivo(force_refresh: bool = False) -> Dict[str, Any]:
     """
-    Obtiene en tiempo real los principales proxies externos que mueven los multifondos:
-    - ACWI: Renta Variable Global (MSCI ACWI ETF)
-    - ^GSPC: S&P 500 (USA)
-    - ECH: Bolsa de Chile (MSCI Chile ETF, proxy IPSA en USD)
-    - CLP=X: Tipo de cambio USD/CLP
-    - TLT: Bonos del Tesoro EEUU 20+ años (proxy Renta Fija internacional)
-    - ^TNX: Tasa Bono Tesoro 10 años EEUU (bps)
+    Obtiene en paralelo los proxies financieros, macroeconómicos y de riesgo geopolítico:
+    ACWI, S&P 500, Dow Jones, ECH, USD/CLP, TLT, US10Y + VIX, Oro, Petróleo Brent, Cobre, HYG y DXY.
     """
     now = time.time()
     if not force_refresh and _MARKET_CACHE["data"] and (now - _MARKET_CACHE["ts"] < CACHE_TTL_SECONDS):
         return _MARKET_CACHE["data"]
 
-    symbols = {
-        "ACWI": ("Renta Variable Global (ACWI)", "ACWI"),
-        "SP500": ("S&P 500 (EE.UU.)", "%5EGSPC"),
-        "DOWJONES": ("Dow Jones Industrial (^DJI)", "%5EDJI"),
-        "ECH": ("Bolsa Chile (ECH ETF)", "ECH"),
-        "USDCLP": ("Dólar Observado (USD/CLP)", "CLP%3DX"),
-        "TLT": ("Renta Fija Global (Bonos 20Y)", "TLT"),
-        "US10Y": ("Tasa Bono Tesoro 10Y (%)", "%5ETNX"),
-    }
-
-    resultados = {}
-    for key, (label, sym) in symbols.items():
-        serie = _fetch_yahoo_series(sym, range_str="1mo")
-        if serie:
-            serie["nombre"] = label
-            resultados[key] = serie
+    resultados: Dict[str, Any] = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        fut_map = {
+            pool.submit(_fetch_yahoo_series, sym, "1mo"): (key, label)
+            for key, (label, sym) in SIMBOLOS_MERCADO.items()
+        }
+        for fut in as_completed(fut_map):
+            key, label = fut_map[fut]
+            try:
+                serie = fut.result()
+                if serie:
+                    serie["nombre"] = label
+                    resultados[key] = serie
+            except Exception as e:
+                logger.warning(f"Error procesando {key}: {e}")
 
     # Calcular proxy de Bolsa Chile en CLP (ECH_USD * USDCLP)
     if "ECH" in resultados and "USDCLP" in resultados:
@@ -156,20 +207,25 @@ def get_factores_mercado_en_vivo(force_refresh: bool = False) -> Dict[str, Any]:
             fx_v = fx_map.get(f_d, last_fx)
             chile_fechas.append(f_d)
             chile_closes.append(round(c_ech * fx_v, 2))
+        sma5_cl = sum(chile_closes[-5:]) / min(len(chile_closes), 5) if chile_closes else 0
+        sma20_cl = sum(chile_closes[-20:]) / min(len(chile_closes), 20) if chile_closes else 0
         resultados["CHILE_CLP"] = {
             "nombre": "Bolsa Local Proxy (CLP)",
             "symbol": "ECH*CLP",
             "precio": round(resultados["ECH"]["precio"] * resultados["USDCLP"]["precio"], 2),
             "var_1d_pct": round(ech_clp_1d, 3),
             "var_5d_pct": round(resultados["ECH"]["var_5d_pct"] + resultados["USDCLP"]["var_5d_pct"], 3),
+            "sma_5": round(sma5_cl, 2),
+            "sma_20": round(sma20_cl, 2),
+            "tendencia_alcista": sma5_cl >= sma20_cl,
             "fecha": resultados["ECH"]["fecha"],
             "fechas": chile_fechas,
             "closes": chile_closes
         }
 
     payload = {
-        "fuente": "Yahoo Finance (Proxies de Mercado)",
-        "actualizado_en": datetime.now(ZoneInfo("America/Santiago")).strftime("%Y-%m-%d %H:%M:%S"),
+        "fuente": "Yahoo Finance (Proxies Globales, Riesgo & Commodities)",
+        "actualizado_en": datetime.now(CHILE_TZ).strftime("%Y-%m-%d %H:%M:%S"),
         "factores": resultados
     }
     if resultados:
@@ -178,21 +234,123 @@ def get_factores_mercado_en_vivo(force_refresh: bool = False) -> Dict[str, Any]:
     return payload
 
 
+def obtener_pulso_noticias_riesgo(force_refresh: bool = False) -> Dict[str, Any]:
+    """
+    Analiza en vivo titulares financieros y geopolíticos globales/locales vía RSS público
+    para detectar conflictos externos, alertas de bancos centrales, caídas bursátiles o rallies.
+    """
+    now = time.time()
+    if not force_refresh and _NEWS_CACHE["data"] and (now - _NEWS_CACHE["ts"] < NEWS_TTL_SECONDS):
+        return _NEWS_CACHE["data"]
+
+    rss_url = (
+        "https://news.google.com/rss/search?"
+        "q=(Wall+Street+OR+bolsas+OR+Fed+OR+tasas+OR+guerra+OR+conflicto+OR+aranceles+OR+petroleo+OR+recesion+OR+dolar+Chile)+when:2d"
+        "&hl=es-419&gl=CL&ceid=CL:es-419"
+    )
+
+    kw_riesgo_alto = [
+        "guerra", "conflicto", "ataque", "misiles", "escalada", "crisis", "desplome",
+        "pánico", "panico", "crash", "recesión", "recesion", "quiebra", "emergencia",
+        "sanciones", "bloqueo"
+    ]
+    kw_riesgo_medio = [
+        "caída", "caida", "baja", "retroceso", "inflación", "inflacion", "sube tasas",
+        "subir tasas", "aranceles", "tensión", "tension", "advertencia", "alerta",
+        "temor", "incertidumbre", "pierde", "déficit", "deuda"
+    ]
+    kw_positivo = [
+        "rally", "repunte", "alza", "máximo", "maximo", "recorte de tasas", "baja tasas",
+        "acuerdo", "tregua", "crecimiento", "optimismo", "recuperación", "recuperacion", "avanza"
+    ]
+
+    titulares_analizados: List[Dict[str, Any]] = []
+    puntos_riesgo = 0
+    puntos_alivio = 0
+
+    try:
+        resp = requests.get(rss_url, headers=HEADERS, timeout=6)
+        resp.raise_for_status()
+        root = ET.fromstring(resp.content)
+        items = root.findall(".//item")[:14]
+
+        for it in items:
+            raw_title = (it.findtext("title") or "").strip()
+            link = (it.findtext("link") or "").strip()
+            pub_date = (it.findtext("pubDate") or "").strip()
+            if not raw_title:
+                continue
+
+            # Separar fuente al final del título ("Titular - Fuente")
+            partes = raw_title.rsplit(" - ", 1)
+            titulo = partes[0].strip()
+            fuente = partes[1].strip() if len(partes) > 1 else "Prensa Financiera"
+            low = titulo.lower()
+
+            impacto = "NEUTRO"
+            peso = 0
+            if any(k in low for k in kw_riesgo_alto):
+                impacto = "RIESGO_GEOPOLITICO_ALTO"
+                puntos_riesgo += 14
+                peso = 3
+            elif any(k in low for k in kw_riesgo_medio):
+                impacto = "CAUTELA_MACRO"
+                puntos_riesgo += 7
+                peso = 2
+            elif any(k in low for k in kw_positivo):
+                impacto = "VIENTO_A_FAVOR"
+                puntos_alivio += 6
+                peso = 1
+
+            titulares_analizados.append({
+                "titulo": titulo,
+                "fuente": fuente,
+                "fecha_pub": pub_date[:22],
+                "impacto": impacto,
+                "peso": peso,
+                "url": link
+            })
+
+        # Ordenar priorizando titulares con impacto detectado
+        titulares_analizados.sort(key=lambda x: x["peso"], reverse=True)
+    except Exception as e:
+        logger.warning(f"No se pudo consultar RSS geopolítico/financiero: {e}")
+
+    # Score de riesgo noticioso acotado entre 15 y 95 (base neutral = 40)
+    raw_score = 40 + puntos_riesgo - int(puntos_alivio * 0.7)
+    news_score = max(10, min(95, raw_score))
+
+    if news_score >= 68:
+        sesgo = "ALERTA GEOPOLÍTICA / MACRO ALTA"
+    elif news_score >= 50:
+        sesgo = "CAUTELA EN TITULARES GLOBALES"
+    elif news_score <= 32:
+        sesgo = "CLIMA NOTICIOSO FAVORABLE"
+    else:
+        sesgo = " FLUJO NOTICIOSO MODERADO".strip()
+
+    resultado = {
+        "actualizado_en": datetime.now(CHILE_TZ).strftime("%d-%m-%Y %H:%M"),
+        "news_risk_score": news_score,
+        "sesgo_noticias": sesgo,
+        "titulares": titulares_analizados[:6]
+    }
+    _NEWS_CACHE["ts"] = now
+    _NEWS_CACHE["data"] = resultado
+    return resultado
+
+
 def analizar_tendencia_cuota(fondo: str = "A", db_path=None) -> Dict[str, Any]:
     """
-    Calcula indicadores técnicos cuantitativos sobre la serie histórica de cuotas promedio del fondo:
-    - Retorno 1D, 5D, 20D
-    - Medias Móviles Simples (SMA 5 y SMA 20)
-    - Volatilidad anualizada y Drawdown actual desde máximo reciente (60d)
-    - RSI (14 días)
-    - Value at Risk (VaR 95% diario)
+    Calcula indicadores técnicos cuantitativos sobre la serie histórica de cuotas promedio del fondo
+    (solo días hábiles lun-vie para no distorsionar volatilidad ni RSI con fines de semana planos).
     """
     kwargs = {"db_path": db_path} if db_path else {}
     with get_db_connection(**kwargs) as conn:
         rows = conn.execute("""
             SELECT fecha, AVG(valor_cuota) as cuota_prom
             FROM valores_cuota
-            WHERE fondo = ?
+            WHERE fondo = ? AND strftime('%w', fecha) NOT IN ('0', '6')
             GROUP BY fecha
             ORDER BY fecha DESC
             LIMIT 65;
@@ -205,47 +363,44 @@ def analizar_tendencia_cuota(fondo: str = "A", db_path=None) -> Dict[str, Any]:
     fechas = [r["fecha"] for r in rows]
     precios = [r["cuota_prom"] for r in rows]
 
-    # Retornos diarios en %
     retornos = [((precios[i] - precios[i - 1]) / precios[i - 1]) * 100 for i in range(1, len(precios))]
 
     ultimo_precio = precios[-1]
     sma_5 = sum(precios[-5:]) / 5
     sma_20 = sum(precios[-20:]) / 20
+    sma_60 = sum(precios) / len(precios)
     max_60 = max(precios)
+    min_60 = min(precios)
     drawdown_pct = ((ultimo_precio - max_60) / max_60) * 100
+    dist_sma20_pct = ((ultimo_precio - sma_20) / sma_20) * 100 if sma_20 else 0.0
 
-    # Volatilidad (desv estándar de retornos últimos 20 días)
     ret_20 = retornos[-20:]
     mean_r = sum(ret_20) / len(ret_20)
-    var_r = sum((r - mean_r) ** 2 for r in ret_20) / (len(ret_20) - 1)
+    var_r = sum((r - mean_r) ** 2 for r in ret_20) / max(len(ret_20) - 1, 1)
     vol_diaria = math.sqrt(var_r)
     vol_anual = vol_diaria * math.sqrt(252)
-
-    # VaR 95% paramétrico diario (1.645 * sigma)
     var_95_diario = -1.645 * vol_diaria
 
-    # RSI 14
     ret_14 = retornos[-14:]
     ganancias = [r for r in ret_14 if r > 0]
     perdidas = [abs(r) for r in ret_14 if r < 0]
     avg_gain = sum(ganancias) / 14
     avg_loss = sum(perdidas) / 14
-    if avg_loss == 0:
-        rsi = 100.0
-    else:
-        rs = avg_gain / avg_loss
-        rsi = 100 - (100 / (1 + rs))
+    rsi = 100.0 if avg_loss == 0 else (100 - (100 / (1 + (avg_gain / avg_loss))))
 
-    # Tendencia técnica
     cruce_alcista = sma_5 > sma_20
-    mom_5d = ((ultimo_precio - precios[-6]) / precios[-6]) * 100
+    mom_5d = ((ultimo_precio - precios[-6]) / precios[-6]) * 100 if len(precios) >= 6 else 0.0
     mom_20d = ((ultimo_precio - precios[-21]) / precios[-21]) * 100 if len(precios) >= 21 else 0.0
 
     return {
         "ultima_fecha_sp": fechas[-1],
         "cuota_promedio": round(ultimo_precio, 2),
+        "max_60d": round(max_60, 2),
+        "min_60d": round(min_60, 2),
         "sma_5": round(sma_5, 2),
         "sma_20": round(sma_20, 2),
+        "sma_60": round(sma_60, 2),
+        "dist_sma20_pct": round(dist_sma20_pct, 2),
         "tendencia_tecnica": "Alcista (SMA5 > SMA20)" if cruce_alcista else "Bajista (SMA5 < SMA20)",
         "cruce_alcista": cruce_alcista,
         "rsi_14": round(rsi, 1),
@@ -259,6 +414,32 @@ def analizar_tendencia_cuota(fondo: str = "A", db_path=None) -> Dict[str, Any]:
     }
 
 
+def _retorno_ventana_desfase(factor_obj: Dict[str, Any], ultima_fecha_sp: Optional[str]) -> float:
+    """
+    Calcula la variación acumulada aún no reflejada en el valor cuota SP (hasta máx 2 sesiones hábiles
+    posteriores a ultima_fecha_sp). Si no hay barras más nuevas, usa var_1d_pct.
+    """
+    if not factor_obj:
+        return 0.0
+    fechas = factor_obj.get("fechas") or []
+    closes = factor_obj.get("closes") or []
+    if not ultima_fecha_sp or len(fechas) < 2 or len(fechas) != len(closes):
+        return float(factor_obj.get("var_1d_pct", 0.0))
+
+    posteriores = [i for i, f in enumerate(fechas) if f > ultima_fecha_sp]
+    if not posteriores:
+        return float(factor_obj.get("var_1d_pct", 0.0))
+
+    # Limitar a máximo 2 sesiones hábiles (desfase normativo SP T+1 / T+2)
+    posteriores = posteriores[-2:]
+    base_idx = max(0, posteriores[0] - 1)
+    base_val = closes[base_idx]
+    last_val = closes[posteriores[-1]]
+    if base_val and base_val > 0:
+        return ((last_val - base_val) / base_val) * 100.0
+    return float(factor_obj.get("var_1d_pct", 0.0))
+
+
 def estimar_nowcast_fondo(
     fondo: str,
     factores: Dict[str, Any],
@@ -269,48 +450,41 @@ def estimar_nowcast_fondo(
     db_path=None
 ) -> Dict[str, Any]:
     """
-    Combina los factores externos de mercado en vivo (o shocks simulados por el usuario)
-    con los pesos estructurales del Multifondo para estimar la variación esperada
-    durante la ventana de desfase (Nowcasting).
+    Estima la variación esperada durante la ventana de desfase normativo SP,
+    calibrada con las barras reales posteriores a ultima_fecha_sp, tasas US10Y/TLT y tipo de cambio.
     """
     perfil = CARTERAS_MULTIFONDOS[fondo]
     tecnico = analizar_tendencia_cuota(fondo, db_path=db_path)
+    ultima_sp = tecnico.get("ultima_fecha_sp")
 
-    # Extraer variaciones reales 1D de mercado (si no vienen simuladas)
     f_map = factores.get("factores", {})
-    real_acwi_1d = f_map.get("ACWI", {}).get("var_1d_pct", 0.0)
-    real_sp500_1d = f_map.get("SP500", {}).get("var_1d_pct", 0.0)
-    real_dji_1d = f_map.get("DOWJONES", {}).get("var_1d_pct", 0.0)
-    real_ech_clp_1d = f_map.get("CHILE_CLP", {}).get("var_1d_pct", 0.0)
-    real_usdclp_1d = f_map.get("USDCLP", {}).get("var_1d_pct", 0.0)
-    real_tlt_1d = f_map.get("TLT", {}).get("var_1d_pct", 0.0)
+    real_acwi = _retorno_ventana_desfase(f_map.get("ACWI", {}), ultima_sp)
+    real_sp500 = _retorno_ventana_desfase(f_map.get("SP500", {}), ultima_sp)
+    real_dji = _retorno_ventana_desfase(f_map.get("DOWJONES", {}), ultima_sp)
+    real_ech_clp = _retorno_ventana_desfase(f_map.get("CHILE_CLP", {}), ultima_sp)
+    real_usdclp = _retorno_ventana_desfase(f_map.get("USDCLP", {}), ultima_sp)
+    real_tlt = _retorno_ventana_desfase(f_map.get("TLT", {}), ultima_sp)
+    vix_lvl = f_map.get("VIX", {}).get("precio", 18.0)
 
-    # Canasta ponderada de Renta Variable Extranjera:
-    # 55% MSCI ACWI (acciones globales) + 30% S&P 500 (EE.UU. amplio) + 15% Dow Jones (blue chips)
-    rv_ext_basket_1d = (0.55 * real_acwi_1d) + (0.30 * real_sp500_1d) + (0.15 * real_dji_1d)
+    rv_ext_basket = (0.55 * real_acwi) + (0.30 * real_sp500) + (0.15 * real_dji)
 
-    # Usar shocks del simulador si el usuario los envió; de lo contrario usar canasta de mercado en vivo
-    var_rv_ext = shock_rv_ext if shock_rv_ext is not None else rv_ext_basket_1d
-    var_rv_nac = shock_rv_nac if shock_rv_nac is not None else real_ech_clp_1d
-    var_fx = shock_usdclp if shock_usdclp is not None else real_usdclp_1d
+    var_rv_ext = shock_rv_ext if shock_rv_ext is not None else rv_ext_basket
+    var_rv_nac = shock_rv_nac if shock_rv_nac is not None else real_ech_clp
+    var_fx = shock_usdclp if shock_usdclp is not None else real_usdclp
 
-    # Renta fija: si usuario ingresa shock en puntos base (pb) de tasa, impacto = -Duración * (pb/100)
     if shock_tasa_pb is not None:
         impacto_rf_nac = -perfil["duracion_rf"] * (shock_tasa_pb / 100.0)
         impacto_rf_ext = -perfil["duracion_rf"] * (shock_tasa_pb / 100.0) * 0.7
     else:
-        impacto_rf_ext = real_tlt_1d
-        # Aproximación de tasa local correlacionada parcialmente con US10Y / TLT
-        impacto_rf_nac = real_tlt_1d * 0.35
+        impacto_rf_ext = real_tlt
+        impacto_rf_nac = real_tlt * 0.38
 
-    # Contribución desglosada por componente (%)
     contrib_rv_ext = perfil["rv_ext"] * var_rv_ext
     contrib_rv_nac = perfil["rv_nac"] * var_rv_nac
     contrib_rf_ext = perfil["rf_ext"] * impacto_rf_ext
     contrib_rf_nac = perfil["rf_nac"] * impacto_rf_nac
     contrib_fx = perfil["fx_exp"] * var_fx
 
-    # Efecto neto en pesos chilenos (RV Ext + Amortiguación/Amplificación Cambiaria USD/CLP)
     efecto_hedging_fx_neto = contrib_rv_ext + contrib_fx
     amortiguacion_fx_nota = ""
     if contrib_rv_ext < 0 and contrib_fx > 0:
@@ -320,35 +494,32 @@ def estimar_nowcast_fondo(
 
     retorno_estimado_pct = contrib_rv_ext + contrib_rv_nac + contrib_rf_ext + contrib_rf_nac + contrib_fx
 
-    # Clasificación de Señal / Semáforo de Riesgo
-    # Prioridad principal: el retorno Nowcast estimado por factores de mercado en vivo
-    # Modulador secundario: tendencia técnica (SMA5 vs SMA20) y sobrecompra RSI
-    if retorno_estimado_pct <= -0.35:
+    if retorno_estimado_pct <= -0.35 or (retorno_estimado_pct <= -0.18 and vix_lvl >= 24):
         nivel_alerta = "CRITICO"
         senal = "RIESGO DE PÉRDIDA INMINENTE"
-        recomendacion = "Factores externos fuertemente negativos anticipan caída en el próximo valor cuota. Evaluar resguardo en fondos conservadores (D/E) según perfil."
+        recomendacion = "Factores globales y volatilidad anticipan caída relevante en la próxima cuota. Revisa el Radar Táctico T+4 para evaluar refugio defensivo."
     elif retorno_estimado_pct <= -0.08:
         nivel_alerta = "ADVERTENCIA"
         senal = "PRESIÓN BAJISTA MODERADA"
-        recomendacion = "Mercados externos en terreno negativo anticipan leve retroceso. Monitorear cierre de jornada antes de tomar decisiones."
+        recomendacion = "Mercados externos en terreno negativo anticipan retroceso acotado. Monitorear evolución de VIX y soporte técnico."
     elif retorno_estimado_pct >= 0.25:
         nivel_alerta = "POSITIVO"
         senal = "IMPULSO ALCISTA ESPERADO"
-        recomendacion = "Viento de cola en mercados globales y/o tipo de cambio anticipa ganancia en la próxima cuota publicada."
+        recomendacion = "Viento de cola en bolsas globales y/o tipo de cambio anticipa ganancia en la próxima cuota publicada."
     elif retorno_estimado_pct >= 0.05:
         if not tecnico.get("cruce_alcista", True):
             nivel_alerta = "NEUTRO"
             senal = "REBOTE TÉCNICO / CAUTELA"
-            recomendacion = "Nowcast levemente positivo, pero la tendencia técnica de corto plazo (SMA5 < SMA20) sugiere confirmar consolidación."
+            recomendacion = "Nowcast positivo, pero la tendencia técnica (SMA5 < SMA20) sugiere confirmar soporte antes de aumentar riesgo."
         else:
             nivel_alerta = "POSITIVO"
             senal = "TENDENCIA FAVORABLE"
             recomendacion = "Mercado externo positivo alineado con tendencia alcista de corto plazo."
     else:
-        if not tecnico.get("cruce_alcista", True) or tecnico.get("rsi_14", 50) > 74:
+        if not tecnico.get("cruce_alcista", True) or tecnico.get("rsi_14", 50) > 74 or vix_lvl >= 22:
             nivel_alerta = "ADVERTENCIA"
-            senal = "DEBILIDAD TÉCNICA / CAUTELA"
-            recomendacion = "Factores externos neutros con sesgo técnico bajista o sobrecompra. Mantener vigilancia ante posibles correcciones."
+            senal = "CAUTELA POR VOLATILIDAD / TÉCNICO"
+            recomendacion = f"Variación acotada pero con VIX en {vix_lvl:.1f} o sesgo técnico frágil. Mantener vigilancia activa."
         else:
             nivel_alerta = "NEUTRO"
             senal = "ESTABILIDAD / LATERALIDAD"
@@ -387,10 +558,384 @@ def estimar_nowcast_fondo(
     }
 
 
+def evaluar_estrategia_tactica_t4(
+    fondo_actual: str = "B",
+    saldo_clp: Optional[float] = None,
+    force_refresh: bool = False,
+    db_path=None
+) -> Dict[str, Any]:
+    """
+    Motor Cuantitativo Táctico que evalúa el mundo real (VIX, Oro, Petróleo Brent, Cobre,
+    Crédito HYG, Tasas US10Y, Tendencia SMA/RSI y Noticias Geopolíticas en vivo) para:
+      1) Anticipar caídas persistentes y sugerir REFUGIO DEFENSIVO (considerando T+4 días hábiles).
+      2) Detectar ventanas de ATAQUE / CAMBIO A FONDO RIESGOSO para maximizar rentabilidad.
+      3) Indicar cuándo es el MEJOR MOMENTO PARA COMPRAR CUOTAS (APV / Cuenta 2 en descuento).
+    """
+    fondo_up = (fondo_actual or "B").upper()
+    if fondo_up not in CARTERAS_MULTIFONDOS:
+        fondo_up = "B"
+
+    factores_payload = get_factores_mercado_en_vivo(force_refresh=force_refresh)
+    f_map = factores_payload.get("factores", {})
+    noticias = obtener_pulso_noticias_riesgo(force_refresh=force_refresh)
+    tec_actual = analizar_tendencia_cuota(fondo_up, db_path=db_path)
+    tec_a = analizar_tendencia_cuota("A", db_path=db_path)
+    tec_e = analizar_tendencia_cuota("E", db_path=db_path)
+
+    # Extraer métricas clave del mundo real
+    vix = f_map.get("VIX", {}).get("precio", 18.0)
+    vix_5d = f_map.get("VIX", {}).get("var_5d_pct", 0.0)
+    acwi_1d = f_map.get("ACWI", {}).get("var_1d_pct", 0.0)
+    acwi_5d = f_map.get("ACWI", {}).get("var_5d_pct", 0.0)
+    acwi_alcista = f_map.get("ACWI", {}).get("tendencia_alcista", True)
+    sp500_5d = f_map.get("SP500", {}).get("var_5d_pct", 0.0)
+    oro_1d = f_map.get("ORO", {}).get("var_1d_pct", 0.0)
+    oro_5d = f_map.get("ORO", {}).get("var_5d_pct", 0.0)
+    oro_precio = f_map.get("ORO", {}).get("precio", 0.0)
+    brent_precio = f_map.get("BRENT", {}).get("precio", 75.0)
+    brent_5d = f_map.get("BRENT", {}).get("var_5d_pct", 0.0)
+    cobre_precio = f_map.get("COBRE", {}).get("precio", 4.2)
+    cobre_5d = f_map.get("COBRE", {}).get("var_5d_pct", 0.0)
+    hyg_5d = f_map.get("HYG", {}).get("var_5d_pct", 0.0)
+    tlt_5d = f_map.get("TLT", {}).get("var_5d_pct", 0.0)
+    us10y_precio = f_map.get("US10Y", {}).get("precio", 4.2)
+    us10y_5d = f_map.get("US10Y", {}).get("var_5d_pct", 0.0)
+    dxy_5d = f_map.get("DXY", {}).get("var_5d_pct", 0.0)
+    usdclp_precio = f_map.get("USDCLP", {}).get("precio", 980.0)
+    usdclp_sma20 = f_map.get("USDCLP", {}).get("sma_20", usdclp_precio)
+
+    # -------------------------------------------------------------------------
+    # 1. ÍNDICE COMPUESTO DE RIESGO SISTÉMICO & GEOPOLÍTICO (0 a 100)
+    # -------------------------------------------------------------------------
+    # A) Volatilidad Implícita VIX (0..30 pts)
+    if vix >= 30:
+        pts_vix = 28
+    elif vix >= 24:
+        pts_vix = 22
+    elif vix >= 20:
+        pts_vix = 15
+    elif vix >= 16:
+        pts_vix = 8
+    else:
+        pts_vix = 3
+    if vix_5d >= 12:
+        pts_vix = min(30, pts_vix + 5)
+
+    # B) Tendencia Bursátil Global (0..22 pts)
+    pts_bolsa = 4
+    if not acwi_alcista:
+        pts_bolsa += 9
+    if acwi_5d <= -2.5 or sp500_5d <= -2.5:
+        pts_bolsa += 9
+    elif acwi_5d <= -1.0:
+        pts_bolsa += 4
+    pts_bolsa = min(22, pts_bolsa)
+
+    # C) Tensión Geopolítica y Materias Primas (Oro + Petróleo Brent + Cobre) (0..18 pts)
+    pts_geo = 3
+    if oro_5d >= 1.8 or oro_1d >= 1.0:
+        pts_geo += 5  # Demanda de refugio en Oro
+    if brent_precio >= 88 or brent_5d >= 4.0:
+        pts_geo += 6  # Presión energética / conflicto en zonas productoras
+    if cobre_5d <= -3.0:
+        pts_geo += 4  # Deterioro de demanda global / presión sobre Chile
+    pts_geo = min(18, pts_geo)
+
+    # D) Estrés Crediticio y Liquidez Dólar (HYG + DXY + Tasas US10Y) (0..18 pts)
+    pts_credito = 3
+    if hyg_5d <= -1.0:
+        pts_credito += 7
+    elif hyg_5d <= -0.4:
+        pts_credito += 3
+    if us10y_5d >= 3.0 or us10y_precio >= 4.85:
+        pts_credito += 5
+    if dxy_5d >= 1.2:
+        pts_credito += 3
+    pts_credito = min(18, pts_credito)
+
+    # E) Pulso de Noticias en Línea (0..12 pts)
+    news_score = noticias.get("news_risk_score", 40)
+    pts_news = round((news_score / 100.0) * 12, 1)
+
+    risk_score = round(min(100.0, max(5.0, pts_vix + pts_bolsa + pts_geo + pts_credito + pts_news)), 1)
+
+    if risk_score >= 68:
+        regimen = "RIESGO CRÍTICO / MODO DEFENSIVO"
+        color_regimen = "CRITICO"
+    elif risk_score >= 52:
+        regimen = "ALERTA ELEVADA / CAUTELA TÁCTICA"
+        color_regimen = "ADVERTENCIA"
+    elif risk_score <= 35:
+        regimen = "APETITO POR RIESGO (RISK-ON)"
+        color_regimen = "POSITIVO"
+    else:
+        regimen = "TRANSICIÓN / SELECTIVO"
+        color_regimen = "NEUTRO"
+
+    # Gatillos explicativos reales detectados
+    gatillos: List[str] = []
+    if vix >= 20:
+        gatillos.append(f"Índice de Miedo VIX elevado en {vix:.2f} ({vix_5d:+.1f}% en 5 días).")
+    else:
+        gatillos.append(f"Volatilidad VIX contenida en {vix:.2f}, favorable para activos de riesgo.")
+
+    if brent_precio >= 88 or brent_5d >= 3.5:
+        gatillos.append(f"Petróleo Brent alto (${brent_precio:.2f} USD, {brent_5d:+.1f}% 5D): riesgo inflacionario/geopolítico.")
+    if oro_5d >= 1.5 or oro_1d >= 0.9:
+        gatillos.append(f"Flujo hacia Oro refugio (${oro_precio:,.1f} USD, {oro_5d:+.1f}% 5D).")
+    if us10y_precio >= 4.8 or us10y_5d >= 2.5:
+        gatillos.append(f"Tasa Tesoro EE.UU. 10Y presionada en {us10y_precio:.2f}% ({us10y_5d:+.1f}% 5D): vigilar duración de renta fija.")
+    if hyg_5d <= -0.5:
+        gatillos.append(f"Bonos corporativos High Yield (HYG) cediendo {hyg_5d:.2f}% en 5D (alerta temprana de crédito).")
+    if cobre_5d <= -2.5:
+        gatillos.append(f"Cobre retrocediendo {cobre_5d:.2f}% (${cobre_precio:.2f}/lb), presionando al alza el USD/CLP.")
+    elif cobre_5d >= 2.5:
+        gatillos.append(f"Cobre firme (+{cobre_5d:.2f}% a ${cobre_precio:.2f}/lb), respaldo para activos chilenos.")
+
+    # -------------------------------------------------------------------------
+    # 2. DECISIÓN TÁCTICA DE CAMBIO DE FONDO AJUSTADA A T+4 DÍAS HÁBILES
+    # -------------------------------------------------------------------------
+    hoy_iso = datetime.now(CHILE_TZ).strftime("%Y-%m-%d")
+    fecha_t4_iso = calcular_fecha_habil_futura(4)
+    nivel_riesgo_actual = CARTERAS_MULTIFONDOS[fondo_up]["nivel_riesgo"]  # A=5 .. E=1
+    rsi_a = tec_a.get("rsi_14", 50.0)
+    dd_a = tec_a.get("drawdown_desde_max_pct", 0.0)
+
+    # Elegir mejor refugio (D vs E): si hay fuerte alza de tasas/petróleo, D amortigua algo mejor que E puro de larga duración;
+    # si hay pánico bursátil con refugio en bonos (TLT >= 0), E es el refugio ideal.
+    shock_tasas_inflacion = (us10y_5d >= 3.5 and tlt_5d <= -1.2) or (brent_precio >= 92 and us10y_precio >= 4.95)
+    fondo_refugio_optimo = "D" if shock_tasas_inflacion else "E"
+    fondo_ataque_optimo = "A" if risk_score <= 30 else "B"
+
+    accion = "MANTENER"
+    urgencia = "BAJA"
+    fondo_sugerido = fondo_up
+    titulo_alerta = f"Mantener Fondo {fondo_up} · Vigilancia Activa"
+    explicacion_t4 = ""
+
+    # Caso 1: Alerta de Refugio Defensivo (estando en A, B o C)
+    if risk_score >= 62 and nivel_riesgo_actual >= 3:
+        # Filtro anti-trampa T+4: evitar vender en el piso si ya cayó demasiado y está sobrevendido extremo
+        if rsi_a <= 28 and dd_a <= -5.5:
+            accion = "EVITAR_TRAMPA_T4"
+            urgencia = "MEDIA"
+            fondo_sugerido = fondo_up
+            titulo_alerta = f"⚠️ No Vender en Piso (Trampa T+4) · Mantener Fondo {fondo_up}"
+            explicacion_t4 = (
+                f"Aunque el riesgo global es alto ({risk_score}/100), el Fondo A ya acumula sobreventa extrema "
+                f"(RSI {rsi_a:.0f}, caída {dd_a:.1f}%). Solicitar cambio hoy recién se materializaría el "
+                f"{fecha_t4_iso} (4 días hábiles), con alto riesgo de cristalizar la pérdida justo en el rebote técnico."
+            )
+        else:
+            accion = "REFUGIO_DEFENSIVO"
+            urgencia = "ALTA" if risk_score >= 70 else "MEDIA"
+            fondo_sugerido = fondo_refugio_optimo
+            titulo_alerta = f"🛡️ Alerta de Refugio: Migrar de Fondo {fondo_up} → Fondo {fondo_sugerido}"
+            nota_rf = (
+                "Se sugiere Fondo D sobre E por presión en petróleo/tasas largas."
+                if shock_tasas_inflacion
+                else "El Fondo E ofrece máxima protección de capital ante corrección bursátil."
+            )
+            explicacion_t4 = (
+                f"Riesgo sistémico elevado ({risk_score}/100) con señales persistentes de múltiples días. "
+                f"Si solicitas el cambio hoy ({hoy_iso}), se materializará el {fecha_t4_iso} (4 días hábiles), "
+                f"resguardando tu saldo frente a una corrección mayor. {nota_rf}"
+            )
+
+    # Caso 2: Señal de Ataque / Cambio a Fondo más Riesgoso (estando en C, D o E)
+    elif (
+        (risk_score <= 38 and acwi_alcista and 42 <= rsi_a <= 70)
+        or (dd_a <= -4.5 and rsi_a <= 34 and vix_5d < 0)  # Giro post-capitulación ideal para entrar en T+4
+    ) and nivel_riesgo_actual <= 3:
+        accion = "CAMBIO_AGRESIVO"
+        urgencia = "ALTA" if risk_score <= 30 or dd_a <= -5.0 else "MEDIA"
+        fondo_sugerido = fondo_ataque_optimo
+        titulo_alerta = f"🚀 Oportunidad Alcista: Pasar de Fondo {fondo_up} → Fondo {fondo_sugerido}"
+        if dd_a <= -4.5 and vix_5d < 0:
+            explicacion_t4 = (
+                f"El mercado muestra señales de piso tras corrección ({dd_a:.1f}%) con el VIX cediendo ({vix_5d:.1f}%). "
+                f"Solicitar cambio hoy permitirá materializar la entrada al Fondo {fondo_sugerido} el {fecha_t4_iso} (T+4) "
+                f"capturando el ciclo de recuperación desde precios bajos."
+            )
+        else:
+            explicacion_t4 = (
+                f"Régimen global constructivo (Riesgo {risk_score}/100, SMA5 > SMA20 en bolsas globales y volatilidad controlada). "
+                f"Momento favorable para migrar hacia Fondo {fondo_sugerido} (materialización estimada: {fecha_t4_iso}, 4 días hábiles) "
+                f"para capturar mayor rentabilidad."
+            )
+
+    # Caso 3: Ya está refugiado en D/E durante tormenta -> felicitar y mantener refugio
+    elif risk_score >= 58 and nivel_riesgo_actual <= 2:
+        accion = "MANTENER_REFUGIO"
+        urgencia = "BAJA"
+        fondo_sugerido = fondo_up
+        titulo_alerta = f"🛡️ Refugio Activo Correcto en Fondo {fondo_up}"
+        explicacion_t4 = (
+            f"El entorno global presenta alerta elevada ({risk_score}/100). Tu posición actual en Fondo {fondo_up} "
+            f"está protegiendo tu capital; espera a que el VIX baje de 19 y mejore la tendencia antes de volver a A/B."
+        )
+
+    # Caso 4: Sobrecompra en A/B -> advertencia preventiva
+    elif nivel_riesgo_actual >= 4 and (rsi_a >= 74 or risk_score >= 54):
+        accion = "VIGILANCIA_PREVENTIVA"
+        urgencia = "MEDIA"
+        fondo_sugerido = "C" if risk_score >= 56 else fondo_up
+        titulo_alerta = f"⚡ Cautela en Fondo {fondo_up}: Riesgo en Aumento ({risk_score}/100)"
+        explicacion_t4 = (
+            f"Se observan señales de agotamiento o aumento de riesgo macro/geopolítico ({risk_score}/100, VIX {vix:.1f}). "
+            f"Considerando los 4 días hábiles de desfase ({fecha_t4_iso}), evalúa asegurar ganancias parciales en Fondo C/D si el VIX supera 23."
+        )
+    else:
+        explicacion_t4 = (
+            f"Sin señal de cambio brusco que justifique asumir el tránsito de 4 días hábiles ({fecha_t4_iso}). "
+            f"Mantener Fondo {fondo_up} bajo monitoreo automático cada 60 segundos."
+        )
+
+    # Proyección a 4 días hábiles (T+4) para los 5 multifondos e impacto en pesos
+    saldo_ref = saldo_clp if (saldo_clp and saldo_clp > 0) else 10_000_000.0
+    proyeccion_5_fondos: Dict[str, Any] = {}
+    # Drift esperado a 4 días hábiles combinando Nowcast + inercia de 5D amortiguada por régimen de riesgo
+    sesgo_5d_rv = (acwi_5d * 0.35) - (max(0.0, risk_score - 50.0) * 0.045)
+    sesgo_5d_rf = (tlt_5d * 0.25) - (0.25 if shock_tasas_inflacion else -0.15 if risk_score >= 65 else 0.0)
+
+    for f_code, perf in CARTERAS_MULTIFONDOS.items():
+        nc_f = estimar_nowcast_fondo(f_code, factores_payload, db_path=db_path)
+        nc_1d = nc_f["nowcast"]["retorno_estimado_pct"]
+        est_t4_pct = nc_1d + (perf["rv_ext"] + perf["rv_nac"]) * sesgo_5d_rv + (perf["rf_ext"] + perf["rf_nac"]) * sesgo_5d_rf
+        proyeccion_5_fondos[f_code] = {
+            "fondo": f_code,
+            "nombre": perf["nombre"],
+            "nowcast_1d_pct": round(nc_1d, 2),
+            "proyeccion_t4_pct": round(est_t4_pct, 2),
+            "impacto_t4_clp": round(saldo_ref * (est_t4_pct / 100.0), 0),
+            "recomendado": f_code == fondo_sugerido
+        }
+
+    dif_sugerido_clp = round(
+        proyeccion_5_fondos[fondo_sugerido]["impacto_t4_clp"] - proyeccion_5_fondos[fondo_up]["impacto_t4_clp"],
+        0
+    )
+
+    # -------------------------------------------------------------------------
+    # 3. MEJOR MOMENTO PARA COMPRAR CUOTAS (APV / CUENTA 2 — VALORIZACIÓN)
+    # -------------------------------------------------------------------------
+    rsi_f = tec_actual.get("rsi_14", 50.0)
+    dd_f = tec_actual.get("drawdown_desde_max_pct", 0.0)  # negativo cuando está en descuento
+    dist_sma20 = tec_actual.get("dist_sma20_pct", 0.0)
+    cuota_hoy = tec_actual.get("cuota_promedio", 0.0)
+    max_60d = tec_actual.get("max_60d", cuota_hoy)
+
+    # Puntaje de oportunidad de compra (0..100): mayor cuando la cuota está barata (RSI bajo, drawdown atractivo)
+    buy_score = 45.0
+    if dd_f <= -4.0:
+        buy_score += 24
+    elif dd_f <= -2.0:
+        buy_score += 14
+    elif dd_f >= -0.3:
+        buy_score -= 10
+
+    if rsi_f <= 32:
+        buy_score += 22
+    elif rsi_f <= 42:
+        buy_score += 12
+    elif rsi_f >= 72:
+        buy_score -= 20
+
+    if dist_sma20 <= -1.2:
+        buy_score += 8
+    elif dist_sma20 >= 1.8:
+        buy_score -= 8
+
+    # Descuento cambiario adicional para fondos A/B si el dólar está bajo su SMA20
+    if nivel_riesgo_actual >= 4 and usdclp_sma20 > 0 and usdclp_precio < usdclp_sma20 * 0.99:
+        buy_score += 7
+
+    buy_score = round(max(5.0, min(98.0, buy_score)), 1)
+
+    cuotas_por_millon_hoy = round(1_000_000.0 / cuota_hoy, 2) if cuota_hoy > 0 else 0.0
+    cuotas_por_millon_max = round(1_000_000.0 / max_60d, 2) if max_60d > 0 else cuotas_por_millon_hoy
+    cuotas_extra = round(max(0.0, cuotas_por_millon_hoy - cuotas_por_millon_max), 2)
+
+    if buy_score >= 68:
+        estado_compra = "COMPRA FUERTE (CUOTA EN DESCUENTO)"
+        nivel_compra = "POSITIVO"
+        msg_compra = (
+            f"Excelente punto de entrada en Fondo {fondo_up}: la cuota cotiza con {abs(dd_f):.2f}% de descuento "
+            f"frente a su máximo de 60 días (RSI {rsi_f:.0f}). Por cada $1.000.000 CLP compras {cuotas_por_millon_hoy:.2f} cuotas "
+            f"(+{cuotas_extra:.2f} cuotas extra respecto al techo reciente)."
+        )
+    elif buy_score >= 45:
+        estado_compra = "ACUMULACIÓN GRADUAL (PRECIO JUSTO)"
+        nivel_compra = "NEUTRO"
+        msg_compra = (
+            f"Valor cuota del Fondo {fondo_up} en zona media (descuento {abs(dd_f):.2f}% vs máx 60D, RSI {rsi_f:.0f}). "
+            f"Adecuado para aportes periódicos programados en APV o Cuenta 2 ({cuotas_por_millon_hoy:.2f} cuotas por $1M)."
+        )
+    else:
+        estado_compra = "ESPERAR CORRECCIÓN (CUOTA EN MÁXIMOS)"
+        nivel_compra = "ADVERTENCIA"
+        msg_compra = (
+            f"La cuota del Fondo {fondo_up} está cerca de máximos recientes (RSI {rsi_f:.0f}, a {abs(dd_f):.2f}% del techo). "
+            f"Si vas a realizar un aporte extraordinario grande en Cuenta 2 o APV, conviene esperar un retroceso para comprar más cuotas."
+        )
+
+    return {
+        "actualizado_en": factores_payload.get("actualizado_en"),
+        "fondo_evaluado": fondo_up,
+        "saldo_referencia_clp": round(saldo_ref, 0),
+        "radar_riesgo": {
+            "risk_score": risk_score,
+            "regimen": regimen,
+            "nivel_alerta": color_regimen,
+            "componentes": {
+                "volatilidad_vix_pts": pts_vix,
+                "tendencia_bolsas_pts": pts_bolsa,
+                "geopolitica_commodities_pts": pts_geo,
+                "credito_tasas_pts": pts_credito,
+                "noticias_online_pts": pts_news
+            },
+            "indicadores_clave": {
+                "vix": {"valor": vix, "var_5d_pct": vix_5d},
+                "oro": {"valor": oro_precio, "var_1d_pct": oro_1d, "var_5d_pct": oro_5d},
+                "brent": {"valor": brent_precio, "var_5d_pct": brent_5d},
+                "cobre": {"valor": cobre_precio, "var_5d_pct": cobre_5d},
+                "hyg": {"var_5d_pct": hyg_5d},
+                "us10y": {"valor": us10y_precio, "var_5d_pct": us10y_5d},
+                "dxy": {"var_5d_pct": dxy_5d}
+            },
+            "gatillos": gatillos
+        },
+        "estrategia_cambio_t4": {
+            "accion": accion,
+            "urgencia": urgencia,
+            "fondo_actual": fondo_up,
+            "fondo_sugerido": fondo_sugerido,
+            "titulo": titulo_alerta,
+            "explicacion_t4": explicacion_t4,
+            "fecha_solicitud": hoy_iso,
+            "fecha_materializacion_t4": fecha_t4_iso,
+            "diferencial_estimado_t4_clp": dif_sugerido_clp
+        },
+        "compra_cuotas": {
+            "buy_score": buy_score,
+            "estado": estado_compra,
+            "nivel": nivel_compra,
+            "descuento_max60d_pct": round(abs(dd_f), 2),
+            "rsi_14": rsi_f,
+            "cuota_promedio_actual": cuota_hoy,
+            "cuotas_por_millon_hoy": cuotas_por_millon_hoy,
+            "cuotas_extra_vs_max60d": cuotas_extra,
+            "mensaje": msg_compra
+        },
+        "proyeccion_multifondos_t4": proyeccion_5_fondos,
+        "noticias_riesgo": noticias
+    }
+
+
 def get_factor_serie_periodo(factor_key: str, periodo: str = "1m") -> Optional[Dict[str, Any]]:
     """
-    Obtiene la serie histórica de un indicador externo para un período específico:
-    7d, 15d, 1m, 3m, 6m, 1a (1y).
+    Obtiene la serie histórica de cualquier indicador externo (incluyendo VIX, ORO, BRENT, COBRE, HYG, DXY)
+    para un período específico: 7d, 15d, 1m, 3m, 6m, 1a (1y).
     """
     key_norm = (factor_key or "").strip().upper()
     per_norm = (periodo or "1m").strip().lower()
@@ -406,16 +951,6 @@ def get_factor_serie_periodo(factor_key: str, periodo: str = "1m") -> Optional[D
     }
     yahoo_range, max_pts = range_map.get(per_norm, ("1mo", 22))
 
-    sym_map = {
-        "ACWI": ("Renta Variable Global (ACWI)", "ACWI"),
-        "SP500": ("S&P 500 (EE.UU.)", "%5EGSPC"),
-        "DOWJONES": ("Dow Jones Industrial (^DJI)", "%5EDJI"),
-        "ECH": ("Chile ETF (ECH USD)", "ECH"),
-        "USDCLP": ("Dólar Observado (USD/CLP)", "CLP%3DX"),
-        "TLT": ("Renta Fija Global (Bonos 20Y)", "TLT"),
-        "US10Y": ("Tasa Bono Tesoro 10Y (%)", "%5ETNX"),
-    }
-
     def _fetch_full(sym: str) -> Optional[Dict[str, Any]]:
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range={yahoo_range}&interval=1d"
         try:
@@ -424,7 +959,7 @@ def get_factor_serie_periodo(factor_key: str, periodo: str = "1m") -> Optional[D
             res = r.json()["chart"]["result"][0]
             timestamps = res.get("timestamp", [])
             closes = res["indicators"]["quote"][0].get("close", [])
-            valid = [(ts, c) for ts, c in zip(timestamps, closes) if c is not None]
+            valid = [(ts, c) for ts, c in zip(timestamps, closes) if c is not None and math.isfinite(c)]
             if not valid:
                 return None
             valid = valid[-max_pts:]
@@ -433,7 +968,7 @@ def get_factor_serie_periodo(factor_key: str, periodo: str = "1m") -> Optional[D
             try:
                 tz = ZoneInfo(tz_name)
             except Exception:
-                tz = ZoneInfo("America/Santiago")
+                tz = CHILE_TZ
             fechas = [datetime.fromtimestamp(x[0], tz).strftime("%Y-%m-%d") for x in valid]
             vals = [round(x[1], 4) for x in valid]
             return {"fechas": fechas, "closes": vals}
@@ -453,8 +988,8 @@ def get_factor_serie_periodo(factor_key: str, periodo: str = "1m") -> Optional[D
             fechas.append(f_d)
             closes.append(round(c_e * fx_map.get(f_d, last_fx), 2))
         nombre, symbol = "Bolsa Local Proxy (CLP)", "ECH*CLP"
-    elif key_norm in sym_map:
-        nombre, sym = sym_map[key_norm]
+    elif key_norm in SIMBOLOS_MERCADO:
+        nombre, sym = SIMBOLOS_MERCADO[key_norm]
         s = _fetch_full(sym)
         if not s:
             return None
