@@ -290,31 +290,21 @@
         <!-- Panel de Especificaciones e Información Oficial -->
         <div class="hud-card info-card">
           <div class="hud-card-header">
-            <h3><i class="fa-solid fa-circle-info"></i> Pipeline e Ingesta SP</h3>
-            <span class="badge badge-info">SP Chile</span>
+            <h3><i class="fa-solid fa-shield-halved"></i> Centro Táctico &amp; Riesgo</h3>
+            <span class="badge badge-info">EN VIVO</span>
           </div>
-          <div class="info-content-list">
-            <div class="info-item">
-              <i class="fa-solid fa-building-columns"></i>
-              <div>
-                <strong>Superintendencia de Pensiones</strong>
-                <p>Datos oficiales de spensiones.cl (vcfAFP.php y vcfAFPxls.php).</p>
-              </div>
-            </div>
-            <div class="info-item">
-              <i class="fa-solid fa-rotate"></i>
-              <div>
-                <strong>Sincronización Automática</strong>
-                <p>Lun-Vie 15:30 a 18:30 hrs (Chile) con upsert provisorio y confirmado.</p>
-              </div>
-            </div>
-            <div class="info-item">
-              <i class="fa-solid fa-database"></i>
-              <div>
-                <strong>SQLite WAL + FastAPI</strong>
-                <p>Persistencia permanente local sin bloqueos.</p>
-              </div>
-            </div>
+          <div class="tactical-actions-grid">
+            <button id="btn-open-radar-tactico" class="btn btn-hud-tactical btn-tactical-block" type="button" title="Asesor Táctico T+4: Refugio, Cambio de Fondo, Compra de Cuotas y Riesgo Global">
+              <i class="fa-solid fa-shield-halved"></i>
+              <span>Estrategia T+4</span>
+              <span id="nav-tactical-badge" class="alert-count-pill">Analizando</span>
+            </button>
+
+            <button id="btn-open-simulador" class="btn btn-hud-alert btn-tactical-block" type="button" title="Simulador Predictivo de Pérdidas y Mercados Externos">
+              <i class="fa-solid fa-radar"></i>
+              <span>Simulador Riesgo</span>
+              <span id="nav-alert-badge" class="alert-count-pill">En Vivo</span>
+            </button>
           </div>
 
           <!-- Tarjeta Resumen Asesor Táctico T+4 & Compra de Cuotas -->
