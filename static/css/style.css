@@ -2307,3 +2307,129 @@ html, body {
   color: var(--text-muted);
   font-weight: 400;
 }
+
+
+/* ================================================================ */
+/* ANIMACION RIESGO INMINENTE                                        */
+/* ================================================================ */
+@keyframes riskImminentPulse {
+  0%   { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.75), inset 0 0 0 1px rgba(239, 68, 68, 0.6); }
+  50%  { box-shadow: 0 0 22px 4px rgba(239, 68, 68, 0.55), inset 0 0 0 1px rgba(252, 165, 165, 0.9); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.0), inset 0 0 0 1px rgba(239, 68, 68, 0.6); }
+}
+@keyframes riskSirenIcon {
+  0%, 100% { transform: rotate(0deg) scale(1); color: #fca5a5; }
+  25% { transform: rotate(-14deg) scale(1.15); color: #ef4444; }
+  75% { transform: rotate(14deg) scale(1.15); color: #ef4444; }
+}
+@keyframes riskStripes {
+  from { background-position: 0 0; }
+  to { background-position: 40px 0; }
+}
+.risk-imminent {
+  position: relative;
+  border-color: rgba(239, 68, 68, 0.85) !important;
+  background-color: rgba(127, 29, 29, 0.35) !important;
+  animation: riskImminentPulse 1.4s ease-out infinite;
+}
+.risk-imminent i.fa-solid:first-child {
+  animation: riskSirenIcon 0.9s ease-in-out infinite;
+}
+.hud-card.risk-imminent-card {
+  border-color: rgba(239, 68, 68, 0.7) !important;
+  animation: riskImminentPulse 1.8s ease-out infinite;
+}
+.risk-imminent-banner {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #fee2e2;
+  background: repeating-linear-gradient(45deg, rgba(127, 29, 29, 0.85), rgba(127, 29, 29, 0.85) 10px, rgba(153, 27, 27, 0.85) 10px, rgba(153, 27, 27, 0.85) 20px);
+  background-size: 40px 100%;
+  animation: riskStripes 1s linear infinite;
+  border: 1px solid rgba(248, 113, 113, 0.8);
+}
+.risk-imminent-banner.active { display: flex; }
+@media (prefers-reduced-motion: reduce) {
+  .risk-imminent, .hud-card.risk-imminent-card, .risk-imminent i.fa-solid:first-child, .risk-imminent-banner { animation: none !important; }
+}
+
+/* ================================================================ */
+/* ANALISIS DE CAMBIO DE FONDO CON PATRIMONIO                        */
+/* ================================================================ */
+.cf-panel {
+  margin-top: 14px;
+  background: rgba(11, 17, 32, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 10px;
+  padding: 12px;
+}
+.cf-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.cf-title { font-size: 0.86rem; font-weight: 800; color: #e2e8f0; margin: 0; }
+.cf-title small { display: block; font-size: 0.66rem; font-weight: 500; color: var(--text-muted); margin-top: 2px; }
+.cf-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cf-controls label { font-size: 0.66rem; color: var(--text-secondary); }
+.cf-arrow { color: #38bdf8; font-weight: 800; }
+.cf-pct-input { width: 64px; }
+.cf-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.cf-card {
+  background: rgba(17, 24, 39, 0.9);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 8px 10px;
+  min-width: 0;
+}
+.cf-card.hl { border-color: rgba(56, 189, 248, 0.5); }
+.cf-card .lbl { display: block; font-size: 0.63rem; color: var(--text-secondary); margin-bottom: 3px; }
+.cf-card .big { display: block; font-family: var(--font-mono); font-size: 0.98rem; font-weight: 800; color: #7dd3fc; }
+.cf-card .sub { display: block; font-family: var(--font-mono); font-size: 0.66rem; color: var(--text-muted); margin-top: 2px; line-height: 1.35; }
+.cf-grid-2 { display: grid; grid-template-columns: 1fr 1.2fr; gap: 10px; margin-bottom: 10px; }
+.cf-box { background: rgba(17, 24, 39, 0.7); border: 1px solid var(--border-color); border-radius: 8px; padding: 9px 10px; min-width: 0; }
+.cf-box h5 { margin: 0 0 7px 0; font-size: 0.72rem; color: #7dd3fc; }
+.cf-expo-row { display: grid; grid-template-columns: 68px 1fr; gap: 6px; align-items: center; margin-bottom: 5px; font-size: 0.66rem; color: var(--text-secondary); }
+.cf-stack { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: rgba(30, 41, 59, 0.9); }
+.cf-stack span { height: 100%; }
+.cf-seg-rvext { background: #f97316; }
+.cf-seg-rvnac { background: #facc15; }
+.cf-seg-rfext { background: #38bdf8; }
+.cf-seg-rfnac { background: #10b981; }
+.cf-legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: 0.6rem; color: var(--text-muted); }
+.cf-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 3px; }
+.cf-veredicto {
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: #e2e8f0;
+  background: rgba(8, 47, 73, 0.45);
+  border-left: 3px solid #38bdf8;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+.cf-veredicto.def { border-left-color: #10b981; }
+.cf-veredicto.agr { border-left-color: #f59e0b; }
+.cf-note { font-size: 0.6rem; color: var(--text-muted); margin-top: 6px; }
+.cf-table td, .cf-table th { font-size: 0.68rem; }
+.cf-row-origen { background: rgba(245, 158, 11, 0.08); }
+.cf-row-destino { background: rgba(16, 185, 129, 0.1); }
+.cf-loading { font-size: 0.74rem; opacity: 0.75; padding: 10px 0; }
+@media (max-width: 980px) {
+  .cf-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cf-grid-2 { grid-template-columns: 1fr; }
+}

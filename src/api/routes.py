@@ -772,3 +772,53 @@ def calibrar_pesos_ridge_endpoint(
     if f_up not in FONDOS:
         raise HTTPException(status_code=400, detail=f"Fondo inválido: {fondo}")
     return calibrar_betas_ridge(fondo=f_up, afp=afp, force=True)
+
+
+@router.get("/carteras/{afp}")
+def obtener_carteras_afp_endpoint(afp: str, fondo: Optional[str] = Query(default=None)) -> Dict[str, Any]:
+    """Composición real de cartera (SP) por AFP y fondo: RV/RF nacional y extranjera, derivados y alternativos."""
+    from src.carteras import obtener_cartera_afp, obtener_carteras_fondos_afp
+    if fondo:
+        f_up = fondo.upper()
+        if f_up not in FONDOS:
+            raise HTTPException(status_code=400, detail=f"Fondo inválido: {fondo}")
+        return {"afp": afp.upper(), "carteras": {f_up: obtener_cartera_afp(afp, f_up)}}
+    return {"afp": afp.upper(), "carteras": obtener_carteras_fondos_afp(afp)}
+
+
+@router.get("/estrategia/cambio-fondo")
+def analizar_cambio_fondo_endpoint(
+    afp: Optional[str] = Query(default=None),
+    origen: Optional[str] = Query(default=None, pattern="^[A-Ea-e]$"),
+    destino: str = Query(default="E", pattern="^[A-Ea-e]$"),
+    saldo_clp: Optional[float] = Query(default=None, ge=0),
+    cuotas: Optional[float] = Query(default=None, ge=0),
+    pct: float = Query(default=100.0, ge=0, le=100),
+    tipo: str = Query(default="obligatorio")
+) -> Dict[str, Any]:
+    """
+    Calcula patrimonio, número de cuotas, exposición y estrés ante crisis antes y después de un cambio de fondo
+    (materialización T+4), usando la cartera real de la AFP y la inversión configurada si no se especifican datos.
+    """
+    from src.cambio_fondo import analizar_cambio_fondo
+    afp_eval, fondo_eval, cuotas_eval, saldo_eval = afp, origen, cuotas, saldo_clp
+    if not afp_eval or not fondo_eval or (not cuotas_eval and not saldo_eval):
+        cfg = get_mi_inversion(tipo=tipo)
+        seg = _calcular_inversion_con_nowcast(tipo=tipo)
+        s = seg.get("seguimiento") or {}
+        if cfg:
+            afp_eval = afp_eval or cfg.get("afp")
+            fondo_eval = fondo_eval or cfg.get("fondo")
+        if not cuotas_eval and not saldo_eval and s.get("cuotas_efectivas"):
+            if (not origen) or (origen.upper() == (s.get("fondo") or "").upper()):
+                cuotas_eval = s.get("cuotas_efectivas")
+            else:
+                saldo_eval = s.get("saldo_actual_clp")
+    return analizar_cambio_fondo(
+        afp=afp_eval or "CAPITAL",
+        fondo_origen=fondo_eval or "B",
+        fondo_destino=destino,
+        saldo_clp=saldo_eval,
+        cuotas=cuotas_eval,
+        pct_cambio=pct
+    )

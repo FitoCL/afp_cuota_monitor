@@ -896,7 +896,36 @@ function actualizarBotonAlertaNavbar(simData) {
     btn.classList.add('safe');
     badge.textContent = `ESTABLE ${sign}${pct.toFixed(2)}%`;
   }
+  window.__riesgoSimCritico = nivel === 'CRITICO';
+  btn.classList.toggle('risk-imminent', window.__riesgoSimCritico);
+  if (typeof window.actualizarIndicadoresRiesgoInminente === 'function') {
+    window.actualizarIndicadoresRiesgoInminente();
+  }
 }
+
+// Activa/desactiva animación de riesgo inminente en Centro Táctico y modales
+window.actualizarIndicadoresRiesgoInminente = function() {
+  const critSim = !!window.__riesgoSimCritico;
+  const critT4 = !!window.__riesgoT4Critico;
+  const activo = critSim || critT4;
+  const btnT4 = document.getElementById('btn-open-radar-tactico');
+  if (btnT4) {
+    btnT4.classList.toggle('risk-imminent', critT4);
+    const card = btnT4.closest('.hud-card');
+    if (card) card.classList.toggle('risk-imminent-card', activo);
+  }
+  const mini = document.getElementById('sidebar-tactical-card');
+  if (mini) mini.classList.toggle('risk-imminent', critT4);
+  document.querySelectorAll('[data-risk-banner]').forEach(b => {
+    b.classList.toggle('active', activo);
+    const sp = b.querySelector('span');
+    if (sp) {
+      sp.textContent = critT4 && window.__riesgoT4Texto
+        ? `RIESGO INMINENTE: ${window.__riesgoT4Texto}`
+        : (critSim ? 'RIESGO INMINENTE: el Nowcast anticipa pérdida relevante en el próximo cierre' : 'RIESGO INMINENTE DETECTADO');
+    }
+  });
+};
 
 function renderizarTabPredictivo(simData, facData) {
   const badgeFondo = document.getElementById('predictor-badge-fondo');
@@ -1076,6 +1105,9 @@ async function abrirModalSimulador() {
     await cargarMonitorPredictivo(currentFondo);
   }
   aplicarPresetSimulador('live');
+  if (typeof window.montarAnalisisCambio === 'function') {
+    window.montarAnalisisCambio('cf-panel-sim');
+  }
 }
 
 function aplicarPresetSimulador(preset) {
@@ -2637,6 +2669,15 @@ async function verificarNotificacion1830() {
     const comp = data.compra_cuotas || {};
     const rk = Math.round(rad.risk_score || 0);
 
+    window.__riesgoT4Critico = est.accion === 'REFUGIO_DEFENSIVO' || rk >= 62;
+    window.__riesgoT4Texto = est.accion === 'REFUGIO_DEFENSIVO'
+      ? `${est.titulo} (materializa ${formatFechaCL(est.fecha_materializacion_t4)})`
+      : `Riesgo global ${rk}/100 · ${rad.regimen || ''}`;
+    window.__radarFondoSugerido = est.fondo_sugerido;
+    if (typeof window.actualizarIndicadoresRiesgoInminente === 'function') {
+      window.actualizarIndicadoresRiesgoInminente();
+    }
+
     if (btnNav && badgeNav) {
       btnNav.classList.remove('danger', 'opportunity', 'warn');
       if (est.accion === 'REFUGIO_DEFENSIVO') {
@@ -2848,6 +2889,7 @@ async function verificarNotificacion1830() {
     } else {
       await window.actualizarRadarTacticoEnVivo(typeof currentFondo !== 'undefined' ? currentFondo : 'B', false);
     }
+    if (typeof window.montarAnalisisCambio === 'function') window.montarAnalisisCambio('cf-panel-rt');
   }
 
   if (btnNav) btnNav.addEventListener('click', abrirModalRadar);
@@ -2882,4 +2924,285 @@ async function verificarNotificacion1830() {
       window.location.href = `/api/estrategia/historial/export${f ? '?fondo=' + encodeURIComponent(f) : ''}`;
     });
   }
+})();
+
+// ============================================================
+// Análisis de Cambio de Fondo con Patrimonio Real y Cartera SP
+// ============================================================
+(function () {
+  const AFPS_LIST = ['CAPITAL', 'CUPRUM', 'HABITAT', 'MODELO', 'PLANVITAL', 'PROVIDA', 'UNO'];
+  const FONDOS_LIST = ['A', 'B', 'C', 'D', 'E'];
+
+  const stateByContainer = new Map();
+
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  function fmtClp(n, signed = false) {
+    const val = Math.round(Number(n) || 0);
+    const abs = Math.abs(val).toLocaleString('es-CL');
+    if (signed) {
+      return (val > 0 ? '+$' : val < 0 ? '-$' : '$') + abs;
+    }
+    return (val < 0 ? '-$' : '$') + abs;
+  }
+
+  function fmtNum(n, dec = 2) {
+    const val = Number(n);
+    if (!Number.isFinite(val)) return '0';
+    return val.toLocaleString('es-CL', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  }
+
+  function fmtFechaCl(iso) {
+    if (!iso || typeof iso !== 'string') return '—';
+    const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}-${m[2]}-${m[1]}` : iso;
+  }
+
+  function clsSign(n) {
+    const v = Number(n) || 0;
+    return v > 0 ? 'text-green' : v < 0 ? 'text-red' : '';
+  }
+
+  function getDefaultState(containerId) {
+    if (stateByContainer.has(containerId)) return stateByContainer.get(containerId);
+    const invAfp = document.getElementById('inv-afp-select')?.value || 'CAPITAL';
+    const invFondo = document.getElementById('inv-fondo-select')?.value || (typeof currentFondo !== 'undefined' ? currentFondo : 'B');
+    const sug = (typeof window.__radarFondoSugerido === 'string' && FONDOS_LIST.includes(window.__radarFondoSugerido))
+      ? window.__radarFondoSugerido
+      : (invFondo === 'E' ? 'B' : 'E');
+    const tipoActivo = document.querySelector('.inv-tipo-tab.active')?.dataset?.tipo || 'obligatorio';
+    const st = {
+      afp: AFPS_LIST.includes(invAfp) ? invAfp : 'CAPITAL',
+      origen: FONDOS_LIST.includes(invFondo) ? invFondo : 'B',
+      destino: sug === invFondo ? (invFondo === 'E' ? 'A' : 'E') : sug,
+      pct: 100,
+      tipo: tipoActivo,
+      seq: 0
+    };
+    stateByContainer.set(containerId, st);
+    return st;
+  }
+
+  function buildControlsHtml(containerId, st) {
+    const afpOpts = AFPS_LIST.map((a) => `<option value="${a}"${a === st.afp ? ' selected' : ''}>${a}</option>`).join('');
+    const oriOpts = FONDOS_LIST.map((f) => `<option value="${f}"${f === st.origen ? ' selected' : ''}>Fondo ${f}</option>`).join('');
+    const desOpts = FONDOS_LIST.map((f) => `<option value="${f}"${f === st.destino ? ' selected' : ''}>Fondo ${f}</option>`).join('');
+    const tipos = [
+      { id: 'obligatorio', lbl: 'Obligatorio' },
+      { id: 'apv', lbl: 'APV' },
+      { id: 'cuenta2', lbl: 'Cuenta 2' }
+    ].map((t) => `<option value="${t.id}"${t.id === st.tipo ? ' selected' : ''}>${t.lbl}</option>`).join('');
+
+    return `
+      <div class="cf-head">
+        <div class="cf-title">
+          Análisis Pre-Cambio de Fondo con Patrimonio Real (T+4)
+          <small>Calculado con cuotas reales, cartera oficial SP (${esc(st.afp)}) y pruebas de estrés ante crisis externas</small>
+        </div>
+        <div class="cf-controls">
+          <label>AFP <select class="hud-select cf-ctrl-afp">${afpOpts}</select></label>
+          <label>Cuenta <select class="hud-select cf-ctrl-tipo">${tipos}</select></label>
+          <label>Origen <select class="hud-select cf-ctrl-ori">${oriOpts}</select></label>
+          <span class="cf-arrow">→</span>
+          <label>Destino <select class="hud-select cf-ctrl-des">${desOpts}</select></label>
+          <label>% <input type="number" class="hud-input cf-pct-input cf-ctrl-pct" min="10" max="100" step="5" value="${esc(st.pct)}" /></label>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderPanelData(el, containerId, st, d) {
+    const escBase = d.escenarios_transito?.base || {};
+    const escPes = d.escenarios_transito?.pesimista || {};
+    const escOpt = d.escenarios_transito?.optimista || {};
+    const expAntes = d.exposicion_pct?.antes || {};
+    const expDesp = d.exposicion_pct?.despues || {};
+    const clpAntes = d.exposicion_clp?.antes || {};
+    const clpDesp = d.exposicion_clp?.despues || {};
+    const histOri = d.metricas_historicas?.origen || {};
+    const histDes = d.metricas_historicas?.destino || {};
+    const isDefensivo = (expDesp.rv_total || 0) <= (expAntes.rv_total || 0);
+
+    const estresRows = (d.estres_crisis || []).map((c) => `
+      <tr>
+        <td>${esc(c.icono)} ${esc(c.nombre)}</td>
+        <td class="mono ${clsSign(c.impacto_origen_clp)}">${fmtClp(c.impacto_origen_clp, true)} <small>(${fmtNum(c.impacto_origen_pct, 2)}%)</small></td>
+        <td class="mono ${clsSign(c.impacto_post_clp)}">${fmtClp(c.impacto_post_clp, true)} <small>(${fmtNum(c.impacto_post_pct, 2)}%)</small></td>
+        <td class="mono ${clsSign(c.diferencia_clp)}"><strong>${fmtClp(c.diferencia_clp, true)}</strong></td>
+      </tr>
+    `).join('');
+
+    const altRows = (d.alternativas || []).map((a) => {
+      const cls = a.es_origen ? 'cf-row-origen' : a.es_destino ? 'cf-row-destino' : '';
+      const tag = a.es_origen ? ' (Origen)' : a.es_destino ? ' (Destino)' : '';
+      return `
+        <tr class="${cls}">
+          <td><strong>Fondo ${esc(a.fondo)}</strong>${tag}</td>
+          <td class="mono">${fmtClp(a.valor_cuota_hoy)}</td>
+          <td class="mono"><strong>${fmtNum(a.cuotas_resultantes, 4)}</strong></td>
+          <td class="mono">${fmtNum(a.rv_total_pct, 1)}%</td>
+          <td class="mono">${fmtNum(a.usd_neto_pct, 1)}%</td>
+          <td class="mono ${clsSign(a.peor_crisis_clp)}">${fmtClp(a.peor_crisis_clp, true)}</td>
+          <td class="mono">${fmtNum(a.vol_anual_pct, 2)}%</td>
+          <td class="mono text-red">${fmtNum(a.max_dd_12m_pct, 2)}%</td>
+        </tr>
+      `;
+    }).join('');
+
+    el.innerHTML = `
+      ${buildControlsHtml(containerId, st)}
+      <div class="cf-summary-grid">
+        <div class="cf-card">
+          <span class="lbl">Patrimonio Hoy (${esc(d.afp)} · Fondo ${esc(d.fondo_origen)})</span>
+          <span class="big">${fmtClp(d.patrimonio_hoy_clp)}</span>
+          <span class="sub">${fmtNum(d.cuotas_hoy, 4)} cuotas · VC ${fmtClp(d.valor_cuota_origen)}</span>
+        </div>
+        <div class="cf-card hl">
+          <span class="lbl">Cuotas en Fondo ${esc(d.fondo_destino)} (${esc(d.pct_cambio)}% traspaso)</span>
+          <span class="big">${fmtNum(escBase.cuotas_destino ?? d.cuotas_destino_hoy, 4)} cuotas</span>
+          <span class="sub">Hoy: ${fmtNum(d.cuotas_destino_hoy, 4)} · Quedan en ${esc(d.fondo_origen)}: ${fmtNum(escBase.cuotas_quedan_origen || 0, 4)}</span>
+        </div>
+        <div class="cf-card">
+          <span class="lbl">Patrimonio Estimado T+4 (${fmtFechaCl(d.fecha_materializacion_t4)})</span>
+          <span class="big ${clsSign(escBase.variacion_vs_hoy_clp)}">${fmtClp(escBase.patrimonio_total_t4_clp)}</span>
+          <span class="sub">Pes: ${fmtClp(escPes.patrimonio_total_t4_clp)} · Opt: ${fmtClp(escOpt.patrimonio_total_t4_clp)}</span>
+        </div>
+        <div class="cf-card">
+          <span class="lbl">Peor Crisis Externa (Antes → Post)</span>
+          <span class="big ${clsSign((d.peor_crisis_post_clp || 0) - (d.peor_crisis_origen_clp || 0))}">${fmtClp(d.peor_crisis_origen_clp, true)} → ${fmtClp(d.peor_crisis_post_clp, true)}</span>
+          <span class="sub">Vol anual: ${fmtNum(histOri.vol_anual_pct, 2)}% → ${fmtNum(histDes.vol_anual_pct, 2)}% · MaxDD: ${fmtNum(histOri.max_drawdown_12m_pct, 1)}% → ${fmtNum(histDes.max_drawdown_12m_pct, 1)}%</span>
+        </div>
+      </div>
+
+      <div class="cf-veredicto ${isDefensivo ? 'def' : 'agr'}">
+        <strong>Diagnóstico Pre-Cambio:</strong> ${esc(d.veredicto)}
+      </div>
+
+      <div class="cf-grid-2">
+        <div class="cf-box">
+          <h5>Exposición Real por Activo (${esc(expAntes.fuente || 'Cartera SP')})</h5>
+          <div class="cf-expo-row">
+            <span class="mono">Antes (${esc(d.fondo_origen)})</span>
+            <div class="cf-stack" title="RV Ext ${fmtNum(expAntes.rv_ext,1)}% · RV Nac ${fmtNum(expAntes.rv_nac,1)}% · RF Ext ${fmtNum(expAntes.rf_ext,1)}% · RF Nac ${fmtNum(expAntes.rf_nac,1)}%">
+              <span class="cf-seg-rvext" style="width:${Math.max(0, expAntes.rv_ext || 0)}%"></span>
+              <span class="cf-seg-rvnac" style="width:${Math.max(0, expAntes.rv_nac || 0)}%"></span>
+              <span class="cf-seg-rfext" style="width:${Math.max(0, expAntes.rf_ext || 0)}%"></span>
+              <span class="cf-seg-rfnac" style="width:${Math.max(0, expAntes.rf_nac || 0)}%"></span>
+            </div>
+          </div>
+          <div class="cf-expo-row">
+            <span class="mono">Post (${esc(d.fondo_destino)})</span>
+            <div class="cf-stack" title="RV Ext ${fmtNum(expDesp.rv_ext,1)}% · RV Nac ${fmtNum(expDesp.rv_nac,1)}% · RF Ext ${fmtNum(expDesp.rf_ext,1)}% · RF Nac ${fmtNum(expDesp.rf_nac,1)}%">
+              <span class="cf-seg-rvext" style="width:${Math.max(0, expDesp.rv_ext || 0)}%"></span>
+              <span class="cf-seg-rvnac" style="width:${Math.max(0, expDesp.rv_nac || 0)}%"></span>
+              <span class="cf-seg-rfext" style="width:${Math.max(0, expDesp.rf_ext || 0)}%"></span>
+              <span class="cf-seg-rfnac" style="width:${Math.max(0, expDesp.rf_nac || 0)}%"></span>
+            </div>
+          </div>
+          <div class="cf-legend">
+            <span><i class="cf-seg-rvext"></i>RV Ext: ${fmtClp(clpAntes.rv_ext)} → ${fmtClp(clpDesp.rv_ext)}</span>
+            <span><i class="cf-seg-rvnac"></i>RV Nac: ${fmtClp(clpAntes.rv_nac)} → ${fmtClp(clpDesp.rv_nac)}</span>
+            <span><i class="cf-seg-rfext"></i>RF Ext: ${fmtClp(clpAntes.rf_ext)} → ${fmtClp(clpDesp.rf_ext)}</span>
+            <span><i class="cf-seg-rfnac"></i>RF Nac: ${fmtClp(clpAntes.rf_nac)} → ${fmtClp(clpDesp.rf_nac)}</span>
+          </div>
+          <div class="cf-note">Dólar neto sin cobertura (est. 50%): <strong>${fmtNum(expAntes.usd_neto, 1)}%</strong> (${fmtClp(clpAntes.usd_neto)}) → <strong>${fmtNum(expDesp.usd_neto, 1)}%</strong> (${fmtClp(clpDesp.usd_neto)})</div>
+        </div>
+
+        <div class="cf-box">
+          <h5>Pruebas de Estrés ante Crisis Externas (${esc(d.afp)})</h5>
+          <div class="table-responsive">
+            <table class="hud-table cf-table">
+              <thead>
+                <tr>
+                  <th>Escenario</th>
+                  <th>En ${esc(d.fondo_origen)}</th>
+                  <th>Post Cambio</th>
+                  <th>Diferencia</th>
+                </tr>
+              </thead>
+              <tbody>${estresRows}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="cf-box">
+        <h5>Comparativa de 5 Multifondos para tu Patrimonio (${esc(d.afp)} · Cierre ${fmtFechaCl(d.fecha_valor_cuota)})</h5>
+        <div class="table-responsive">
+          <table class="hud-table cf-table">
+            <thead>
+              <tr>
+                <th>Fondo</th>
+                <th>Valor Cuota</th>
+                <th>Cuotas Result.</th>
+                <th>RV Total</th>
+                <th>USD Neto</th>
+                <th>Peor Crisis</th>
+                <th>Vol. Anual</th>
+                <th>MaxDD 12m</th>
+              </tr>
+            </thead>
+            <tbody>${altRows}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="cf-note">${esc(d.nota_metodologia)}</div>
+    `;
+
+    bindControlEvents(el, containerId, st);
+  }
+
+  function bindControlEvents(el, containerId, st) {
+    const q = (sel) => el.querySelector(sel);
+    const reload = () => cargarYRenderizar(containerId);
+
+    q('.cf-ctrl-afp')?.addEventListener('change', (e) => { st.afp = e.target.value; reload(); });
+    q('.cf-ctrl-tipo')?.addEventListener('change', (e) => { st.tipo = e.target.value; reload(); });
+    q('.cf-ctrl-ori')?.addEventListener('change', (e) => { st.origen = e.target.value; reload(); });
+    q('.cf-ctrl-des')?.addEventListener('change', (e) => { st.destino = e.target.value; reload(); });
+    q('.cf-ctrl-pct')?.addEventListener('change', (e) => {
+      const v = Math.min(100, Math.max(10, Number(e.target.value) || 100));
+      st.pct = v;
+      reload();
+    });
+  }
+
+  async function cargarYRenderizar(containerId) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    const st = getDefaultState(containerId);
+    const reqId = ++st.seq;
+
+    if (!el.querySelector('.cf-summary-grid')) {
+      el.innerHTML = `${buildControlsHtml(containerId, st)}<div class="cf-loading">Calculando patrimonio T+4, carteras SP y escenarios de crisis...</div>`;
+      bindControlEvents(el, containerId, st);
+    }
+
+    try {
+      const params = new URLSearchParams({
+        afp: st.afp,
+        origen: st.origen,
+        destino: st.destino,
+        pct: String(st.pct),
+        tipo: st.tipo
+      });
+      const res = await fetch(`/api/estrategia/cambio-fondo?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (reqId !== st.seq) return;
+      renderPanelData(el, containerId, st, data);
+    } catch (err) {
+      if (reqId !== st.seq) return;
+      el.innerHTML = `${buildControlsHtml(containerId, st)}<div class="cf-loading text-red">Error al calcular análisis de cambio de fondo: ${esc(err.message)}</div>`;
+      bindControlEvents(el, containerId, st);
+    }
+  }
+
+  window.montarAnalisisCambio = function (containerId) {
+    cargarYRenderizar(containerId);
+  };
 })();

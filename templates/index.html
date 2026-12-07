@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
   
   <!-- Estilos Obsidian HUD -->
-  <link rel="stylesheet" href="/static/css/style.css?v=1.0.10">
+  <link rel="stylesheet" href="/static/css/style.css?v=1.0.11">
 
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -293,6 +293,7 @@
             <h3><i class="fa-solid fa-shield-halved"></i> Centro Táctico &amp; Riesgo</h3>
             <span class="badge badge-info">EN VIVO</span>
           </div>
+          <div class="risk-imminent-banner" data-risk-banner><i class="fa-solid fa-triangle-exclamation"></i> <span>RIESGO INMINENTE: revisa la Estrategia T+4</span></div>
           <div class="tactical-actions-grid">
             <button id="btn-open-radar-tactico" class="btn btn-hud-tactical btn-tactical-block" type="button" title="Asesor Táctico T+4: Refugio, Cambio de Fondo, Compra de Cuotas y Riesgo Global">
               <i class="fa-solid fa-shield-halved"></i>
@@ -595,6 +596,7 @@
       </div>
 
       <div class="modal-body">
+        <div class="risk-imminent-banner" data-risk-banner><i class="fa-solid fa-triangle-exclamation"></i> <span>RIESGO INMINENTE DETECTADO</span></div>
         <!-- Escenarios Predefinidos (Stress Testing) -->
         <div class="sim-presets-bar">
           <span class="sim-presets-label"><i class="fa-solid fa-bolt"></i> Escenarios Rápidos:</span>
@@ -667,6 +669,9 @@
             </div>
           </div>
         </div>
+
+        <!-- ANÁLISIS DE CAMBIO DE FONDO CON PATRIMONIO REAL -->
+        <div class="cf-panel" id="cf-panel-sim" data-cf-panel></div>
       </div>
     </div>
   </div>
@@ -1032,6 +1037,7 @@
       </div>
 
       <div class="modal-body" style="max-height: 80vh; overflow-y: auto;">
+        <div class="risk-imminent-banner" data-risk-banner><i class="fa-solid fa-triangle-exclamation"></i> <span>RIESGO INMINENTE DETECTADO</span></div>
         <!-- 3 TARJETAS SUPERIORES: RIESGO GLOBAL | CAMBIO DE FONDO T+4 | COMPRA DE CUOTAS -->
         <div class="rt-top-cards-grid">
           <!-- 1. Termómetro de Riesgo Global -->
@@ -1108,6 +1114,8 @@
         </div>
 
         <!-- AVISO TRANSICIÓN REFORMA PENSIONES (LEY 21.735) -->
+        <div class="cf-panel" id="cf-panel-rt" data-cf-panel></div>
+
         <div class="rt-reform-banner" id="rt-reform-banner">
           <i class="fa-solid fa-calendar-days" style="color: #38bdf8;"></i>
           <span id="rt-reform-text">
@@ -1123,6 +1131,6 @@
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- SCRIPT CLIENTE HUD -->
-  <script src="/static/js/app.js?v=1.0.17"></script>
+  <script src="/static/js/app.js?v=1.0.18"></script>
 </body>
 </html>
