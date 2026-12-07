@@ -2249,3 +2249,22 @@ html, body {
 .rt-reform-banner strong {
   color: #e2e8f0;
 }
+
+
+.tactical-actions-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+.btn-tactical-block {
+  width: 100%;
+  justify-content: space-between;
+  padding: 8px 10px;
+  font-size: 0.72rem;
+}
+@media (max-width: 640px) {
+  .tactical-actions-grid {
+    grid-template-columns: 1fr;
+  }
+}
