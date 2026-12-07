@@ -2101,7 +2101,7 @@ async function enviarNotificacionCierre(esPrueba = false) {
   }
 }
 
-function verificarNotificacion1830() {
+async function verificarNotificacion1830() {
   if (!notificacionesActivas() || !getPreferenciasNotif().auto1830) return;
 
   try {
@@ -2120,21 +2120,48 @@ function verificarNotificacion1830() {
     const map = {};
     parts.forEach(p => { map[p.type] = p.value; });
 
-    const dow = map.weekday; // Mon, Tue, Wed, Thu, Fri
+    const dow = map.weekday;
     if (dow === 'Sat' || dow === 'Sun') return;
 
     const hora = parseInt(map.hour, 10);
     const minuto = parseInt(map.minute, 10);
     const fechaHoyCL = `${map.year}-${map.month}-${map.day}`;
 
+    // Verificar si la AFP/Fondo configurada en Mi Inversión ya publicó un nuevo valor cuota
+    const tipos = ['obligatorio', 'apv', 'cuenta2'];
+    const resps = await Promise.all(
+      tipos.map(t => fetch(`/api/inversion?tipo=${t}`).then(r => r.json()).catch(() => null))
+    );
+    const activas = resps.filter(r => r && r.configurada && r.seguimiento && r.seguimiento.fecha_sp);
+
+    if (activas.length > 0) {
+      // Tomar la fecha SP más reciente entre las inversiones activas (todas deben tener su cierre publicado)
+      const fechasSp = activas.map(a => a.seguimiento.fecha_sp);
+      const fechaSpMin = fechasSp.slice().sort()[0];
+      const ultimaNotifSp = localStorage.getItem('afp_last_notified_sp_date') || '';
+
+      // Solo disparar cuando la AFP del usuario ya registró una fecha SP nueva (en ventana >= 15:30)
+      if ((hora > 15 || (hora === 15 && minuto >= 30)) && fechaSpMin > ultimaNotifSp) {
+        // Evitar disparar con fechas antiguas el primer día si nunca había notificado antes: exigir que sea del mes/año actual y reciente
+        const diffDias = (new Date(fechaHoyCL + 'T12:00:00Z') - new Date(fechaSpMin + 'T12:00:00Z')) / 86400000;
+        if (diffDias <= 4) {
+          localStorage.setItem('afp_last_notified_sp_date', fechaSpMin);
+          localStorage.setItem('afp_last_1830_notif_date', fechaHoyCL);
+          await enviarNotificacionCierre(false);
+        }
+      }
+      return;
+    }
+
+    // Fallback si no hay inversión configurada: horario 18:30 hrs
     if (hora === 18 && minuto >= 30 && minuto <= 59) {
       if (localStorage.getItem('afp_last_1830_notif_date') !== fechaHoyCL) {
         localStorage.setItem('afp_last_1830_notif_date', fechaHoyCL);
-        enviarNotificacionCierre(false);
+        await enviarNotificacionCierre(false);
       }
     }
   } catch (e) {
-    console.error('Error verificando horario 18:30:', e);
+    console.error('Error verificando publicación AFP para notificación:', e);
   }
 }
 
