@@ -1212,8 +1212,9 @@ def evaluar_estrategia_tactica_t4(
     titulo_alerta = f"Mantener Fondo {fondo_up} · Vigilancia Activa"
     explicacion_t4 = ""
 
-    # Caso 1: Alerta de Refugio Defensivo (estando en A, B o C)
-    if risk_score >= 62 and nivel_riesgo_actual >= 3:
+    # Caso 1: Alerta de Refugio Defensivo (estando en A, B o C) — doble confirmación para evitar falsos positivos
+    confirmacion_bajista = (not acwi_alcista) and (vix >= 22.5)
+    if (risk_score >= 68 or (risk_score >= 63 and confirmacion_bajista)) and nivel_riesgo_actual >= 3:
         # Filtro anti-trampa T+4: evitar vender en el piso si ya cayó demasiado y está sobrevendido extremo
         if rsi_a <= 28 and dd_a <= -5.5:
             accion = "EVITAR_TRAMPA_T4"
@@ -1231,9 +1232,9 @@ def evaluar_estrategia_tactica_t4(
             fondo_sugerido = fondo_refugio_optimo
             titulo_alerta = f"🛡️ Alerta de Refugio: Migrar de Fondo {fondo_up} → Fondo {fondo_sugerido}"
             nota_rf = (
-                "Se sugiere Fondo D sobre E por presión en petróleo/tasas largas."
+                "Driver: Shock de tasas/petróleo → se sugiere Fondo D sobre E por menor exposición a duración."
                 if shock_tasas_inflacion
-                else "El Fondo E ofrece máxima protección de capital ante corrección bursátil."
+                else "Driver: Riesgo bursátil/volatilidad → el Fondo E ofrece máxima protección de capital ante corrección accionaria."
             )
             explicacion_t4 = (
                 f"Riesgo sistémico elevado ({risk_score}/100) con señales persistentes de múltiples días. "
