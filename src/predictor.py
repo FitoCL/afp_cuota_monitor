@@ -466,6 +466,63 @@ def es_dia_habil_cl(d: date) -> bool:
 _RADAR_DAILY_LOCK: Dict[tuple, Dict[str, Any]] = {}
 
 
+def _get_radar_daily_lock(fecha_iso: str, fondo: str) -> Optional[Dict[str, Any]]:
+    key = (fecha_iso, fondo)
+    if key in _RADAR_DAILY_LOCK:
+        return _RADAR_DAILY_LOCK[key]
+    try:
+        with get_db_connection() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS radar_daily_lock (
+                    fecha TEXT NOT NULL,
+                    fondo TEXT NOT NULL,
+                    accion TEXT NOT NULL,
+                    urgencia TEXT NOT NULL,
+                    fondo_sugerido TEXT NOT NULL,
+                    titulo_alerta TEXT NOT NULL,
+                    explicacion_t4 TEXT NOT NULL,
+                    PRIMARY KEY (fecha, fondo)
+                );
+            """)
+            row = conn.execute(
+                "SELECT accion, urgencia, fondo_sugerido, titulo_alerta, explicacion_t4 FROM radar_daily_lock WHERE fecha = ? AND fondo = ?;",
+                (fecha_iso, fondo),
+            ).fetchone()
+            if row:
+                data = dict(row)
+                _RADAR_DAILY_LOCK[key] = data
+                return data
+    except Exception:
+        pass
+    return None
+
+
+def _save_radar_daily_lock(fecha_iso: str, fondo: str, data: Dict[str, Any]) -> None:
+    _RADAR_DAILY_LOCK[(fecha_iso, fondo)] = data
+    try:
+        with get_db_connection() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS radar_daily_lock (
+                    fecha TEXT NOT NULL,
+                    fondo TEXT NOT NULL,
+                    accion TEXT NOT NULL,
+                    urgencia TEXT NOT NULL,
+                    fondo_sugerido TEXT NOT NULL,
+                    titulo_alerta TEXT NOT NULL,
+                    explicacion_t4 TEXT NOT NULL,
+                    PRIMARY KEY (fecha, fondo)
+                );
+            """)
+            conn.execute("""
+                INSERT INTO radar_daily_lock (fecha, fondo, accion, urgencia, fondo_sugerido, titulo_alerta, explicacion_t4)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(fecha, fondo) DO NOTHING;
+            """, (fecha_iso, fondo, data["accion"], data["urgencia"], data["fondo_sugerido"], data["titulo_alerta"], data["explicacion_t4"]))
+            conn.commit()
+    except Exception:
+        pass
+
+
 def calcular_fecha_habil_futura(dias_habiles: int = 4, desde: Optional[date] = None) -> str:
     """Calcula la fecha exacta en que se materializa un cambio de fondo (T+4 días hábiles en Chile)."""
     cur = desde or datetime.now(CHILE_TZ).date()
@@ -1167,23 +1224,22 @@ def evaluar_estrategia_tactica_t4(
             f"Considerando los 4 días hábiles de desfase ({fecha_t4_iso}), evalúa asegurar ganancias parciales en Fondo C/D si el VIX supera 23."
         )
 
-    # Estabilizar propuesta intradía: si ya se emitió una alerta de cambio de fondo hoy, mantenerla fija toda la jornada
-    lock_key = (hoy_iso, fondo_up)
-    if accion in ("REFUGIO_DEFENSIVO", "CAMBIO_AGRESIVO") and fondo_sugerido != fondo_up:
-        _RADAR_DAILY_LOCK[lock_key] = {
-            "accion": accion,
-            "urgencia": urgencia,
-            "fondo_sugerido": fondo_sugerido,
-            "titulo_alerta": titulo_alerta,
-            "explicacion_t4": explicacion_t4,
-        }
-    elif lock_key in _RADAR_DAILY_LOCK:
-        locked = _RADAR_DAILY_LOCK[lock_key]
+    # Estabilizar propuesta intradía: si ya se emitió una alerta de cambio de fondo hoy, mantenerla fija toda la jornada (persistida en SQLite)
+    locked = _get_radar_daily_lock(hoy_iso, fondo_up)
+    if locked:
         accion = locked["accion"]
         urgencia = locked["urgencia"]
         fondo_sugerido = locked["fondo_sugerido"]
         titulo_alerta = locked["titulo_alerta"]
         explicacion_t4 = f"{locked['explicacion_t4']} (🔒 Propuesta fijada para la jornada)."
+    elif accion in ("REFUGIO_DEFENSIVO", "CAMBIO_AGRESIVO") and fondo_sugerido != fondo_up:
+        _save_radar_daily_lock(hoy_iso, fondo_up, {
+            "accion": accion,
+            "urgencia": urgencia,
+            "fondo_sugerido": fondo_sugerido,
+            "titulo_alerta": titulo_alerta,
+            "explicacion_t4": explicacion_t4,
+        })
     else:
         explicacion_t4 = (
             f"Sin señal de cambio brusco que justifique asumir el tránsito de 4 días hábiles ({fecha_t4_iso}). "
