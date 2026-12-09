@@ -2201,8 +2201,10 @@ async function verificarNotificacion1830() {
         return;
       }
 
-      // Solo disparar cuando la AFP del usuario publique una fecha SP estrictamente nueva (en ventana >= 15:30)
-      if ((hora > 15 || (hora === 15 && minuto >= 30)) && fechaSpMin > ultimaNotifSp) {
+      // Solo disparar desde las 18:30 hrs cuando la AFP y fondo del usuario tengan una fecha SP nueva y CONFIRMADA
+      const esHoraCierre = hora > 18 || (hora === 18 && minuto >= 30);
+      const todasConfirmadas = activas.every(a => !a.seguimiento.es_provisorio);
+      if (esHoraCierre && todasConfirmadas && fechaSpMin > ultimaNotifSp) {
         const diffDias = (new Date(fechaHoyCL + 'T12:00:00Z') - new Date(fechaSpMin + 'T12:00:00Z')) / 86400000;
         if (diffDias <= 3) {
           localStorage.setItem('afp_last_notified_sp_date', fechaSpMin);
