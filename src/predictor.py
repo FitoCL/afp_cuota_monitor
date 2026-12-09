@@ -463,6 +463,9 @@ def es_dia_habil_cl(d: date) -> bool:
     return True
 
 
+_RADAR_DAILY_LOCK: Dict[tuple, Dict[str, Any]] = {}
+
+
 def calcular_fecha_habil_futura(dias_habiles: int = 4, desde: Optional[date] = None) -> str:
     """Calcula la fecha exacta en que se materializa un cambio de fondo (T+4 días hábiles en Chile)."""
     cur = desde or datetime.now(CHILE_TZ).date()
@@ -1163,6 +1166,24 @@ def evaluar_estrategia_tactica_t4(
             f"Se observan señales de agotamiento o aumento de riesgo macro/geopolítico ({risk_score}/100, VIX {vix:.1f}). "
             f"Considerando los 4 días hábiles de desfase ({fecha_t4_iso}), evalúa asegurar ganancias parciales en Fondo C/D si el VIX supera 23."
         )
+
+    # Estabilizar propuesta intradía: si ya se emitió una alerta de cambio de fondo hoy, mantenerla fija toda la jornada
+    lock_key = (hoy_iso, fondo_up)
+    if accion in ("REFUGIO_DEFENSIVO", "CAMBIO_AGRESIVO") and fondo_sugerido != fondo_up:
+        _RADAR_DAILY_LOCK[lock_key] = {
+            "accion": accion,
+            "urgencia": urgencia,
+            "fondo_sugerido": fondo_sugerido,
+            "titulo_alerta": titulo_alerta,
+            "explicacion_t4": explicacion_t4,
+        }
+    elif lock_key in _RADAR_DAILY_LOCK:
+        locked = _RADAR_DAILY_LOCK[lock_key]
+        accion = locked["accion"]
+        urgencia = locked["urgencia"]
+        fondo_sugerido = locked["fondo_sugerido"]
+        titulo_alerta = locked["titulo_alerta"]
+        explicacion_t4 = f"{locked['explicacion_t4']} (🔒 Propuesta fijada para la jornada)."
     else:
         explicacion_t4 = (
             f"Sin señal de cambio brusco que justifique asumir el tránsito de 4 días hábiles ({fecha_t4_iso}). "

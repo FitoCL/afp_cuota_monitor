@@ -6,6 +6,22 @@ from src.database import get_db_connection
 from src.models import CuotaRegistro
 
 
+_FERIADOS_CL = {
+    "2025-01-01", "2025-04-18", "2025-04-19", "2025-05-01", "2025-05-21",
+    "2025-06-20", "2025-06-29", "2025-07-16", "2025-08-15", "2025-09-18",
+    "2025-09-19", "2025-10-12", "2025-10-31", "2025-11-01", "2025-12-08",
+    "2025-12-25",
+    "2026-01-01", "2026-04-03", "2026-04-04", "2026-05-01", "2026-05-21",
+    "2026-06-21", "2026-06-29", "2026-07-16", "2026-08-15", "2026-09-18",
+    "2026-09-19", "2026-10-12", "2026-10-31", "2026-11-01", "2026-12-08",
+    "2026-12-25",
+    "2027-01-01", "2027-03-26", "2027-03-27", "2027-05-01", "2027-05-21",
+    "2027-06-21", "2027-06-29", "2027-07-16", "2027-08-15", "2027-09-18",
+    "2027-09-19", "2027-10-12", "2027-10-31", "2027-11-01", "2027-12-08",
+    "2027-12-25",
+}
+
+
 def _confirmar_fechas_anteriores(conn: sqlite3.Connection) -> None:
     """
     Marca como CONFIRMADO (es_provisorio = 0) todas las fechas anteriores a la última publicada.
@@ -25,7 +41,7 @@ def _confirmar_fechas_anteriores(conn: sqlite3.Connection) -> None:
     dias_habiles = 0
     cur = dt_max + timedelta(days=1)
     while cur <= hoy_cl:
-        if cur.weekday() < 5:
+        if cur.weekday() < 5 and cur.isoformat() not in _FERIADOS_CL:
             dias_habiles += 1
         cur += timedelta(days=1)
 
@@ -494,11 +510,11 @@ def sincronizar_historial_inversion(tipo: Optional[str] = None, db_path=None) ->
         kwargs = {"db_path": db_path} if db_path else {}
         with get_db_connection(**kwargs) as conn:
             _confirmar_fechas_anteriores(conn)
-            conn.execute("DELETE FROM historial_inversion WHERE tipo = ? AND strftime('%w', fecha) IN ('0', '6');", (t,))
+            conn.execute("DELETE FROM historial_inversion WHERE tipo = ? AND strftime('%w', fecha) IN ('0', '6') AND COALESCE(es_provisorio, 0) = 0;", (t,))
             rows = conn.execute("""
                 SELECT fecha, valor_cuota, es_provisorio
                 FROM valores_cuota
-                WHERE afp = ? AND fondo = ? AND strftime('%w', fecha) NOT IN ('0', '6')
+                WHERE afp = ? AND fondo = ? AND (strftime('%w', fecha) NOT IN ('0', '6') OR es_provisorio = 1)
                 ORDER BY fecha ASC;
             """, (afp, fondo)).fetchall()
 
@@ -647,7 +663,7 @@ def get_historial_diario(
             all_rows = conn.execute("""
                 SELECT fecha, afp, fondo, valor_cuota, es_provisorio
                 FROM valores_cuota
-                WHERE afp = ? AND fondo = ? AND strftime('%w', fecha) NOT IN ('0', '6')
+                WHERE afp = ? AND fondo = ? AND (strftime('%w', fecha) NOT IN ('0', '6') OR es_provisorio = 1)
                 ORDER BY fecha ASC;
             """, (target_afp, target_fondo)).fetchall()
 
@@ -817,7 +833,7 @@ def get_registro_predicciones(
                 pair = conn.execute("""
                     SELECT fecha, AVG(valor_cuota) as vc
                     FROM valores_cuota
-                    WHERE fondo = ? AND fecha >= ? AND strftime('%w', fecha) NOT IN ('0', '6')
+                    WHERE fondo = ? AND fecha >= ? AND (strftime('%w', fecha) NOT IN ('0', '6') OR es_provisorio = 1)
                     GROUP BY fecha
                     ORDER BY fecha ASC
                     LIMIT 2;
@@ -859,7 +875,7 @@ def get_historial_cuotas_tabla(
         query = """
             SELECT fecha, fondo, afp, valor_cuota, patrimonio, es_provisorio
             FROM valores_cuota
-            WHERE fondo = ? AND strftime('%w', fecha) NOT IN ('0', '6')
+            WHERE fondo = ? AND (strftime('%w', fecha) NOT IN ('0', '6') OR es_provisorio = 1)
         """
         params: List[Any] = [fondo_norm]
         if afp_norm:

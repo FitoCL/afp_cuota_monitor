@@ -1,8 +1,8 @@
 :root {
-  --bg-primary: #0b1120;
-  --bg-secondary: #131c31;
-  --bg-card: #1c273d;
-  --bg-card-hover: #263554;
+  --bg-primary: #04070f;
+  --bg-secondary: #080d1a;
+  --bg-card: #0c1324;
+  --bg-card-hover: #131e36;
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
   --text-muted: #64748b;
@@ -2253,13 +2253,16 @@ html, body {
 
 .tactical-actions-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 8px;
   margin-top: 4px;
 }
 .btn-tactical-block {
   width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
   justify-content: space-between;
+  gap: 6px;
   padding: 8px 10px;
   font-size: 0.72rem;
 }
@@ -2380,7 +2383,23 @@ html, body {
 .cf-title { font-size: 0.86rem; font-weight: 800; color: #e2e8f0; margin: 0; }
 .cf-title small { display: block; font-size: 0.66rem; font-weight: 500; color: var(--text-muted); margin-top: 2px; }
 .cf-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.cf-controls label { font-size: 0.66rem; color: var(--text-secondary); }
+.cf-controls label { display: inline-flex; align-items: center; gap: 4px; font-size: 0.66rem; color: var(--text-secondary); }
+.cf-controls .hud-select,
+.cf-controls .hud-input {
+  background: #0b1120;
+  color: #e2e8f0;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  outline: none;
+}
+.cf-controls .hud-select:focus,
+.cf-controls .hud-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+}
 .cf-arrow { color: #38bdf8; font-weight: 800; }
 .cf-pct-input { width: 64px; }
 .cf-summary-grid {
@@ -2432,4 +2451,13 @@ html, body {
 @media (max-width: 980px) {
   .cf-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cf-grid-2 { grid-template-columns: 1fr; }
+}
+
+/* Énfasis visual más oscuro para Centro Táctico, Mi Inversión y Panel Lateral */
+.sidebar-panel,
+.hud-card:has(#radar-mini-card),
+.hud-card:has(#inv-select-afp) {
+  background: linear-gradient(180deg, #060a14 0%, #090f1d 100%);
+  border-color: rgba(56, 189, 248, 0.32);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(56, 189, 248, 0.1);
 }

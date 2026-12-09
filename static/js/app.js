@@ -2889,10 +2889,11 @@ async function verificarNotificacion1830() {
   async function abrirModalRadar() {
     if (!modal) return;
     modal.classList.remove('hidden');
-    if (lastRadarData) {
+    const invFondo = document.getElementById('inv-fondo-select')?.value || (typeof currentFondo !== 'undefined' ? currentFondo : 'B');
+    if (lastRadarData && lastRadarData.fondo === invFondo) {
       renderModalCompleto(lastRadarData);
     } else {
-      await window.actualizarRadarTacticoEnVivo(typeof currentFondo !== 'undefined' ? currentFondo : 'B', false);
+      await window.actualizarRadarTacticoEnVivo(invFondo, false);
     }
     if (typeof window.montarAnalisisCambio === 'function') window.montarAnalisisCambio('cf-panel-rt');
   }
@@ -2979,13 +2980,14 @@ async function verificarNotificacion1830() {
     const sug = (typeof window.__radarFondoSugerido === 'string' && FONDOS_LIST.includes(window.__radarFondoSugerido))
       ? window.__radarFondoSugerido
       : (invFondo === 'E' ? 'B' : 'E');
-    const tipoActivo = document.querySelector('.inv-tipo-tab.active')?.dataset?.tipo || 'obligatorio';
+    const tipoActivo = document.querySelector('.pill.active[data-tipo]')?.dataset?.tipo || 'obligatorio';
     const st = {
       afp: AFPS_LIST.includes(invAfp) ? invAfp : 'CAPITAL',
       origen: FONDOS_LIST.includes(invFondo) ? invFondo : 'B',
       destino: sug === invFondo ? (invFondo === 'E' ? 'A' : 'E') : sug,
       pct: 100,
       tipo: tipoActivo,
+      manualDestino: false,
       seq: 0
     };
     stateByContainer.set(containerId, st);
@@ -3168,7 +3170,7 @@ async function verificarNotificacion1830() {
     q('.cf-ctrl-afp')?.addEventListener('change', (e) => { st.afp = e.target.value; reload(); });
     q('.cf-ctrl-tipo')?.addEventListener('change', (e) => { st.tipo = e.target.value; reload(); });
     q('.cf-ctrl-ori')?.addEventListener('change', (e) => { st.origen = e.target.value; reload(); });
-    q('.cf-ctrl-des')?.addEventListener('change', (e) => { st.destino = e.target.value; reload(); });
+    q('.cf-ctrl-des')?.addEventListener('change', (e) => { st.destino = e.target.value; st.manualDestino = true; reload(); });
     q('.cf-ctrl-pct')?.addEventListener('change', (e) => {
       const v = Math.min(100, Math.max(10, Number(e.target.value) || 100));
       st.pct = v;
@@ -3208,6 +3210,16 @@ async function verificarNotificacion1830() {
   }
 
   window.montarAnalisisCambio = function (containerId) {
+    const st = getDefaultState(containerId);
+    const invAfp = document.getElementById('inv-afp-select')?.value;
+    const invFondo = document.getElementById('inv-fondo-select')?.value;
+    const tipoActivo = document.querySelector('.pill.active[data-tipo]')?.dataset?.tipo;
+    if (invAfp && AFPS_LIST.includes(invAfp)) st.afp = invAfp;
+    if (invFondo && FONDOS_LIST.includes(invFondo)) st.origen = invFondo;
+    if (tipoActivo) st.tipo = tipoActivo;
+    if (!st.manualDestino && typeof window.__radarFondoSugerido === 'string' && FONDOS_LIST.includes(window.__radarFondoSugerido) && window.__radarFondoSugerido !== st.origen) {
+      st.destino = window.__radarFondoSugerido;
+    }
     cargarYRenderizar(containerId);
   };
 })();
