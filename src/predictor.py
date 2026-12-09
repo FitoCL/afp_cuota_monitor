@@ -13,6 +13,27 @@ from src.database import get_db_connection
 logger = logging.getLogger("afp_predictor")
 
 CHILE_TZ = ZoneInfo("America/Santiago")
+NY_TZ = ZoneInfo("America/New_York")
+
+
+def estado_mercado_eeuu(ahora: Optional[datetime] = None) -> Dict[str, Any]:
+    """
+    Calcula automáticamente la ventana regular de Wall Street (09:30–16:00 ET)
+    convertida a hora de Chile (11:30–18:00 verano CL / 09:30–16:00 invierno CL).
+    """
+    now_cl = (ahora or datetime.now(CHILE_TZ)).astimezone(CHILE_TZ)
+    now_ny = now_cl.astimezone(NY_TZ)
+    apertura_ny = now_ny.replace(hour=9, minute=30, second=0, microsecond=0)
+    cierre_ny = now_ny.replace(hour=16, minute=0, second=0, microsecond=0)
+    apertura_cl = apertura_ny.astimezone(CHILE_TZ)
+    cierre_cl = cierre_ny.astimezone(CHILE_TZ)
+    es_dia_habil_ny = now_ny.weekday() < 5
+    en_rueda = es_dia_habil_ny and (apertura_ny <= now_ny <= cierre_ny)
+    return {
+        "en_rueda_regular": en_rueda,
+        "ventana_cl": f"{apertura_cl.strftime('%H:%M')}–{cierre_cl.strftime('%H:%M')} CL",
+        "estado_texto": "Mercado EE.UU. Regular" if en_rueda else "Fuera de Rueda EE.UU.",
+    }
 
 # Feriados fijos principales de Chile (MM-DD) para cálculo más realista de T+4 días hábiles
 FERIADOS_FIJOS_CL = {
