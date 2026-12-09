@@ -2461,3 +2461,23 @@ html, body {
   border-color: rgba(56, 189, 248, 0.32);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(56, 189, 248, 0.1);
 }
+
+/* Semáforo amarillo para Cautela Táctica (sin refugio definitivo) */
+.risk-warn {
+  border-color: rgba(245, 158, 11, 0.8) !important;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.25);
+}
+.hud-card.risk-warn-card {
+  border-color: rgba(245, 158, 11, 0.6) !important;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.16);
+}
+.risk-imminent-banner.risk-warn-banner {
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.2), rgba(217, 119, 6, 0.14));
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fde68a;
+  animation: none;
+}
+.risk-imminent-banner.risk-warn-banner i {
+  color: #fbbf24;
+  animation: none;
+}

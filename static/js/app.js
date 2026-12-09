@@ -907,22 +907,38 @@ function actualizarBotonAlertaNavbar(simData) {
 window.actualizarIndicadoresRiesgoInminente = function() {
   const critSim = !!window.__riesgoSimCritico;
   const critT4 = !!window.__riesgoT4Critico;
-  const activo = critSim || critT4;
+  const warnT4 = !critT4 && !!window.__riesgoT4Warn;
+  const activoCrit = critSim || critT4;
+  const activoWarn = !activoCrit && warnT4;
   const btnT4 = document.getElementById('btn-open-radar-tactico');
   if (btnT4) {
     btnT4.classList.toggle('risk-imminent', critT4);
+    btnT4.classList.toggle('risk-warn', warnT4);
     const card = btnT4.closest('.hud-card');
-    if (card) card.classList.toggle('risk-imminent-card', activo);
+    if (card) {
+      card.classList.toggle('risk-imminent-card', activoCrit);
+      card.classList.toggle('risk-warn-card', activoWarn);
+    }
   }
   const mini = document.getElementById('sidebar-tactical-card');
-  if (mini) mini.classList.toggle('risk-imminent', critT4);
+  if (mini) {
+    mini.classList.toggle('risk-imminent', critT4);
+    mini.classList.toggle('risk-warn', warnT4);
+  }
   document.querySelectorAll('[data-risk-banner]').forEach(b => {
-    b.classList.toggle('active', activo);
+    b.classList.toggle('active', activoCrit || activoWarn);
+    b.classList.toggle('risk-warn-banner', activoWarn);
     const sp = b.querySelector('span');
     if (sp) {
-      sp.textContent = critT4 && window.__riesgoT4Texto
-        ? `RIESGO INMINENTE: ${window.__riesgoT4Texto}`
-        : (critSim ? 'RIESGO INMINENTE: el Nowcast anticipa pérdida relevante en el próximo cierre' : 'RIESGO INMINENTE DETECTADO');
+      if (activoCrit) {
+        sp.textContent = critT4 && window.__riesgoT4Texto
+          ? `RIESGO INMINENTE: ${window.__riesgoT4Texto}`
+          : (critSim ? 'RIESGO INMINENTE: el Nowcast anticipa pérdida relevante en el próximo cierre' : 'RIESGO INMINENTE DETECTADO');
+      } else if (activoWarn) {
+        sp.textContent = window.__riesgoT4Texto
+          ? `CAUTELA TÁCTICA: ${window.__riesgoT4Texto}`
+          : 'CAUTELA TÁCTICA: Riesgo en aumento';
+      }
     }
   });
 };
@@ -2681,7 +2697,8 @@ async function verificarNotificacion1830() {
     const comp = data.compra_cuotas || {};
     const rk = Math.round(rad.risk_score || 0);
 
-    window.__riesgoT4Critico = est.accion === 'REFUGIO_DEFENSIVO' || rk >= 62;
+    window.__riesgoT4Critico = est.accion === 'REFUGIO_DEFENSIVO';
+    window.__riesgoT4Warn = !window.__riesgoT4Critico && (est.accion === 'VIGILANCIA_PREVENTIVA' || rk >= 55);
     window.__riesgoT4Texto = est.accion === 'REFUGIO_DEFENSIVO'
       ? `${est.titulo} (materializa ${formatFechaCL(est.fecha_materializacion_t4)})`
       : `Riesgo global ${rk}/100 · ${rad.regimen || ''}`;
@@ -2896,7 +2913,7 @@ async function verificarNotificacion1830() {
   async function abrirModalRadar() {
     if (!modal) return;
     modal.classList.remove('hidden');
-    const invFondo = document.getElementById('inv-fondo-select')?.value || (typeof currentFondo !== 'undefined' ? currentFondo : 'B');
+    const invFondo = document.getElementById('inv-select-fondo')?.value || (typeof currentFondo !== 'undefined' ? currentFondo : 'B');
     if (lastRadarData && lastRadarData.fondo === invFondo) {
       renderModalCompleto(lastRadarData);
     } else {
@@ -2982,8 +2999,8 @@ async function verificarNotificacion1830() {
 
   function getDefaultState(containerId) {
     if (stateByContainer.has(containerId)) return stateByContainer.get(containerId);
-    const invAfp = document.getElementById('inv-afp-select')?.value || 'CAPITAL';
-    const invFondo = document.getElementById('inv-fondo-select')?.value || (typeof currentFondo !== 'undefined' ? currentFondo : 'B');
+    const invAfp = document.getElementById('inv-select-afp')?.value || 'CAPITAL';
+    const invFondo = document.getElementById('inv-select-fondo')?.value || (typeof currentFondo !== 'undefined' ? currentFondo : 'B');
     const sug = (typeof window.__radarFondoSugerido === 'string' && FONDOS_LIST.includes(window.__radarFondoSugerido))
       ? window.__radarFondoSugerido
       : (invFondo === 'E' ? 'B' : 'E');
@@ -3175,7 +3192,20 @@ async function verificarNotificacion1830() {
     const reload = () => cargarYRenderizar(containerId);
 
     q('.cf-ctrl-afp')?.addEventListener('change', (e) => { st.afp = e.target.value; reload(); });
-    q('.cf-ctrl-tipo')?.addEventListener('change', (e) => { st.tipo = e.target.value; reload(); });
+    q('.cf-ctrl-tipo')?.addEventListener('change', async (e) => {
+      st.tipo = e.target.value;
+      try {
+        const res = await fetch(`/api/inversion?tipo=${encodeURIComponent(st.tipo)}`);
+        if (res.ok) {
+          const inv = await res.json();
+          if (inv?.configurada) {
+            if (inv.afp && AFPS_LIST.includes(inv.afp)) st.afp = inv.afp;
+            if (inv.fondo && FONDOS_LIST.includes(inv.fondo)) st.origen = inv.fondo;
+          }
+        }
+      } catch (_) {}
+      reload();
+    });
     q('.cf-ctrl-ori')?.addEventListener('change', (e) => { st.origen = e.target.value; reload(); });
     q('.cf-ctrl-des')?.addEventListener('change', (e) => { st.destino = e.target.value; st.manualDestino = true; reload(); });
     q('.cf-ctrl-pct')?.addEventListener('change', (e) => {
@@ -3218,8 +3248,8 @@ async function verificarNotificacion1830() {
 
   window.montarAnalisisCambio = function (containerId) {
     const st = getDefaultState(containerId);
-    const invAfp = document.getElementById('inv-afp-select')?.value;
-    const invFondo = document.getElementById('inv-fondo-select')?.value;
+    const invAfp = document.getElementById('inv-select-afp')?.value;
+    const invFondo = document.getElementById('inv-select-fondo')?.value;
     const tipoActivo = document.querySelector('.pill.active[data-tipo]')?.dataset?.tipo;
     if (invAfp && AFPS_LIST.includes(invAfp)) st.afp = invAfp;
     if (invFondo && FONDOS_LIST.includes(invFondo)) st.origen = invFondo;
