@@ -126,7 +126,11 @@ def backfill_anio(anio: int, background_tasks: BackgroundTasks) -> Dict[str, str
 @router.get("/mercado/factores")
 def obtener_factores_mercado(refresh: bool = Query(default=False)) -> Dict[str, Any]:
     """Obtiene los valores e indicadores externos de mercado en vivo (ACWI, S&P500, ECH, USD/CLP, TLT)."""
-    return get_factores_mercado_en_vivo(force_refresh=refresh)
+    from src.predictor import estado_mercado_eeuu
+    data = get_factores_mercado_en_vivo(force_refresh=refresh)
+    if isinstance(data, dict):
+        data["mercado_horario"] = estado_mercado_eeuu()
+    return data
 
 
 @router.get("/simulador/nowcast/{fondo}")

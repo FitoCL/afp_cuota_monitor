@@ -953,6 +953,15 @@ function renderizarTabPredictivo(simData, facData) {
       const fx = simData.dolar_corte || {};
       const r2Txt = cal.modelo === 'Ridge SQLite'
         ? `Ridge SQLite (R² ${Number(cal.r2_score || 0).toFixed(2)} · MAE ${Number(cal.mae_pct || 0).toFixed(2)}% · Lag ${cal.lag_optimo ?? 1})`
+        : 'Pesos base SP';
+      const mh = facData?.mercado_horario;
+      const mhTxt = mh
+        ? `\n${mh.regimen_horario} · EE.UU.: ${mh.sesion_eeuu} (${mh.ventana_cl}) · Stgo: ${mh.bolsa_santiago}`
+        : '';
+      if (mh) {
+        calMeta.title = `Pre-market: ${mh.ventana_premarket_cl} | Regular: ${mh.ventana_cl} | After-market: ${mh.ventana_aftermarket_cl}`;
+      }
+      calMeta.textContent = `${r2Txt} · Dólar Corte 13:30: $${Number(fx.usd_observado_corte || 0).toLocaleString('es-CL')}${mhTxt}`;
         : `Pesos Estructurales SP`;
       const fxTxt = fx.valor_corte_1330
         ? ` · Dólar Corte${fx.corte_1330_activo ? ' 13:30' : ''}: $${fx.valor_corte_1330}`

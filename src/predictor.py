@@ -18,21 +18,61 @@ NY_TZ = ZoneInfo("America/New_York")
 
 def estado_mercado_eeuu(ahora: Optional[datetime] = None) -> Dict[str, Any]:
     """
-    Calcula automáticamente la ventana regular de Wall Street (09:30–16:00 ET)
-    convertida a hora de Chile (11:30–18:00 verano CL / 09:30–16:00 invierno CL).
+    Calcula automáticamente el régimen horario (Verano CL Δ+2h, Invierno CL Δ0h o Transición Δ+1h)
+    y las sesiones de Wall Street (Pre-market, Regular, After-market) + Bolsa de Santiago en hora de Chile.
     """
     now_cl = (ahora or datetime.now(CHILE_TZ)).astimezone(CHILE_TZ)
     now_ny = now_cl.astimezone(NY_TZ)
-    apertura_ny = now_ny.replace(hour=9, minute=30, second=0, microsecond=0)
-    cierre_ny = now_ny.replace(hour=16, minute=0, second=0, microsecond=0)
-    apertura_cl = apertura_ny.astimezone(CHILE_TZ)
-    cierre_cl = cierre_ny.astimezone(CHILE_TZ)
-    es_dia_habil_ny = now_ny.weekday() < 5
-    en_rueda = es_dia_habil_ny and (apertura_ny <= now_ny <= cierre_ny)
+
+    off_cl = now_cl.utcoffset().total_seconds() if now_cl.utcoffset() else 0
+    off_ny = now_ny.utcoffset().total_seconds() if now_ny.utcoffset() else 0
+    diff_h = int(round((off_cl - off_ny) / 3600))
+    if diff_h >= 2:
+        regimen = "Horario Verano CL (Δ +2h vs NY)"
+    elif diff_h <= 0:
+        regimen = "Horario Invierno CL (Δ 0h vs NY)"
+    else:
+        regimen = "Transición CL/EE.UU. (Δ +1h vs NY)"
+
+    pre_ny = now_ny.replace(hour=4, minute=0, second=0, microsecond=0)
+    ap_ny = now_ny.replace(hour=9, minute=30, second=0, microsecond=0)
+    ci_ny = now_ny.replace(hour=16, minute=0, second=0, microsecond=0)
+    aft_ny = now_ny.replace(hour=20, minute=0, second=0, microsecond=0)
+
+    es_habil_ny = now_ny.weekday() < 5
+    if not es_habil_ny:
+        sesion_eeuu = "Cerrado"
+    elif pre_ny <= now_ny < ap_ny:
+        sesion_eeuu = "Pre-market"
+    elif ap_ny <= now_ny <= ci_ny:
+        sesion_eeuu = "Mercado Regular"
+    elif ci_ny < now_ny <= aft_ny:
+        sesion_eeuu = "After-market"
+    else:
+        sesion_eeuu = "Cerrado"
+
+    # Bolsa de Santiago (09:05–15:50 sesión continua; 15:50–16:05 cierre/subasta)
+    es_habil_cl = es_dia_habil_cl(now_cl.date())
+    hm_cl = now_cl.hour * 60 + now_cl.minute
+    if not es_habil_cl:
+        bolsa_stgo = "Cerrada"
+    elif 9 * 60 + 5 <= hm_cl <= 15 * 60 + 50:
+        bolsa_stgo = "Abierta (09:05–15:50)"
+    elif 15 * 60 + 50 < hm_cl <= 16 * 60 + 5:
+        bolsa_stgo = "Cierre (15:50–16:05)"
+    else:
+        bolsa_stgo = "Cerrada"
+
     return {
-        "en_rueda_regular": en_rueda,
-        "ventana_cl": f"{apertura_cl.strftime('%H:%M')}–{cierre_cl.strftime('%H:%M')} CL",
-        "estado_texto": "Mercado EE.UU. Regular" if en_rueda else "Fuera de Rueda EE.UU.",
+        "regimen_horario": regimen,
+        "diferencia_horas": diff_h,
+        "sesion_eeuu": sesion_eeuu,
+        "en_rueda_regular": sesion_eeuu == "Mercado Regular",
+        "ventana_premarket_cl": f"{pre_ny.astimezone(CHILE_TZ).strftime('%H:%M')}–{ap_ny.astimezone(CHILE_TZ).strftime('%H:%M')} CL",
+        "ventana_cl": f"{ap_ny.astimezone(CHILE_TZ).strftime('%H:%M')}–{ci_ny.astimezone(CHILE_TZ).strftime('%H:%M')} CL",
+        "ventana_aftermarket_cl": f"{ci_ny.astimezone(CHILE_TZ).strftime('%H:%M')}–{aft_ny.astimezone(CHILE_TZ).strftime('%H:%M')} CL",
+        "bolsa_santiago": bolsa_stgo,
+        "estado_texto": f"EE.UU.: {sesion_eeuu}",
     }
 
 # Feriados fijos principales de Chile (MM-DD) para cálculo más realista de T+4 días hábiles
