@@ -1285,7 +1285,8 @@ def evaluar_estrategia_tactica_t4(
             f"Considerando los 4 días hábiles de desfase ({fecha_t4_iso}), evalúa asegurar ganancias parciales en Fondo C/D si el VIX supera 23."
         )
 
-    # Estabilizar propuesta intradía: si ya se emitió una alerta de cambio de fondo hoy, mantenerla fija toda la jornada (persistida en SQLite)
+    # Estabilizar propuesta intradía: solo fijar en SQLite cuando Wall Street esté en Mercado Regular (liquidez real)
+    mh_actual = estado_mercado_eeuu()
     locked = _get_radar_daily_lock(hoy_iso, fondo_up)
     if locked:
         accion = locked["accion"]
@@ -1294,13 +1295,16 @@ def evaluar_estrategia_tactica_t4(
         titulo_alerta = locked["titulo_alerta"]
         explicacion_t4 = f"{locked['explicacion_t4']} (🔒 Propuesta fijada para la jornada)."
     elif accion in ("REFUGIO_DEFENSIVO", "CAMBIO_AGRESIVO") and fondo_sugerido != fondo_up:
-        _save_radar_daily_lock(hoy_iso, fondo_up, {
-            "accion": accion,
-            "urgencia": urgencia,
-            "fondo_sugerido": fondo_sugerido,
-            "titulo_alerta": titulo_alerta,
-            "explicacion_t4": explicacion_t4,
-        })
+        if mh_actual["en_rueda_regular"]:
+            _save_radar_daily_lock(hoy_iso, fondo_up, {
+                "accion": accion,
+                "urgencia": urgencia,
+                "fondo_sugerido": fondo_sugerido,
+                "titulo_alerta": titulo_alerta,
+                "explicacion_t4": explicacion_t4,
+            })
+        else:
+            explicacion_t4 = f"{explicacion_t4} (⏳ Vigilancia previa: se confirmará al abrir Mercado Regular {mh_actual['ventana_cl']})."
     else:
         explicacion_t4 = (
             f"Sin señal de cambio brusco que justifique asumir el tránsito de 4 días hábiles ({fecha_t4_iso}). "
