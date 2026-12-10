@@ -826,3 +826,74 @@ def analizar_cambio_fondo_endpoint(
         cuotas=cuotas_eval,
         pct_cambio=pct
     )
+
+
+@router.post("/estrategia/cambio-fondo/guardar")
+def guardar_cambio_fondo_endpoint(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Guarda en SQLite la simulación T+4 del cambio de fondo actual."""
+    from src.cambio_fondo import guardar_registro_cambio_fondo
+    return guardar_registro_cambio_fondo(payload)
+
+
+@router.get("/estrategia/cambio-fondo/historial")
+def historial_cambios_fondo_endpoint(limit: int = Query(default=100, ge=1, le=500)) -> Dict[str, Any]:
+    """Lista los registros históricos de cambios de fondo guardados."""
+    from src.cambio_fondo import listar_registro_cambios_fondo
+    return {"registros": listar_registro_cambios_fondo(limit=limit)}
+
+
+@router.get("/estrategia/cambio-fondo/historial/export")
+def exportar_historial_cambios_fondo_xlsx():
+    """Exporta a Excel (.xlsx) el historial de cambios de fondo T+4 guardados."""
+    import io
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from fastapi.responses import StreamingResponse
+    from src.cambio_fondo import listar_registro_cambios_fondo
+
+    regs = listar_registro_cambios_fondo(limit=500)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Cambios de Fondo T+4"
+
+    headers = [
+        "Fecha Solicitud", "Materialización T+4", "Cuenta", "AFP",
+        "Origen", "Destino", "% Traspaso", "Patrimonio Hoy (CLP)",
+        "Cuotas Origen", "VC Origen", "Cuotas Destino Hoy",
+        "Cuotas Destino T+4", "Patrimonio T+4 Base (CLP)",
+        "Patrimonio T+4 Pesimista", "Patrimonio T+4 Optimista", "Diagnóstico"
+    ]
+    ws.append(headers)
+
+    header_fill = PatternFill("solid", fgColor="0F172A")
+    header_font = Font(bold=True, color="F8FAFC")
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center")
+
+    for r in regs:
+        ws.append([
+            r.get("fecha_solicitud"), r.get("fecha_materializacion_t4"),
+            (r.get("tipo") or "").upper(), r.get("afp"),
+            r.get("fondo_origen"), r.get("fondo_destino"), r.get("pct_cambio"),
+            r.get("patrimonio_hoy_clp"), r.get("cuotas_origen"), r.get("vc_origen"),
+            r.get("cuotas_destino_hoy"), r.get("cuotas_destino_t4_base"),
+            r.get("patrimonio_t4_base_clp"), r.get("patrimonio_t4_pes_clp"),
+            r.get("patrimonio_t4_opt_clp"), r.get("veredicto"),
+        ])
+
+    ws.freeze_panes = "A2"
+    for col in ws.columns:
+        max_len = max((len(str(c.value or "")) for c in col), default=10)
+        ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 48)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="historial_cambios_fondo_t4.xlsx"'},
+    )

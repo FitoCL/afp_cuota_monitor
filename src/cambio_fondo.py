@@ -324,3 +324,88 @@ def analizar_cambio_fondo(
             f"exposición por cartera oficial SP; dólar neto estimado al {int(RATIO_SIN_COBERTURA*100)}% de la inversión extranjera (resto con cobertura)."
         ),
     }
+
+
+def _ensure_registro_cambios_table(conn) -> None:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS registro_cambios_fondo (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fecha_solicitud TEXT NOT NULL,
+            fecha_materializacion_t4 TEXT NOT NULL,
+            tipo TEXT NOT NULL,
+            afp TEXT NOT NULL,
+            fondo_origen TEXT NOT NULL,
+            fondo_destino TEXT NOT NULL,
+            pct_cambio REAL NOT NULL,
+            patrimonio_hoy_clp REAL NOT NULL,
+            cuotas_origen REAL NOT NULL,
+            vc_origen REAL NOT NULL,
+            cuotas_destino_hoy REAL NOT NULL,
+            cuotas_destino_t4_base REAL NOT NULL,
+            patrimonio_t4_base_clp REAL NOT NULL,
+            patrimonio_t4_pes_clp REAL NOT NULL,
+            patrimonio_t4_opt_clp REAL NOT NULL,
+            veredicto TEXT
+        );
+    """)
+
+
+def guardar_registro_cambio_fondo(payload: Dict[str, Any], db_path=None) -> Dict[str, Any]:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from src.database import get_db_connection
+
+    ahora_cl = datetime.now(ZoneInfo("America/Santiago")).strftime("%Y-%m-%d %H:%M:%S")
+    esc = payload.get("escenarios_transito") or {}
+    base = esc.get("base") or {}
+    pes = esc.get("pesimista") or {}
+    opt = esc.get("optimista") or {}
+
+    kwargs = {"db_path": db_path} if db_path else {}
+    with get_db_connection(**kwargs) as conn:
+        _ensure_registro_cambios_table(conn)
+        cur = conn.execute(
+            """
+            INSERT INTO registro_cambios_fondo (
+                fecha_solicitud, fecha_materializacion_t4, tipo, afp,
+                fondo_origen, fondo_destino, pct_cambio,
+                patrimonio_hoy_clp, cuotas_origen, vc_origen,
+                cuotas_destino_hoy, cuotas_destino_t4_base,
+                patrimonio_t4_base_clp, patrimonio_t4_pes_clp, patrimonio_t4_opt_clp,
+                veredicto
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            (
+                ahora_cl,
+                str(payload.get("fecha_materializacion_t4") or ""),
+                str(payload.get("tipo") or "obligatorio"),
+                str(payload.get("afp") or "CAPITAL"),
+                str(payload.get("fondo_origen") or "B"),
+                str(payload.get("fondo_destino") or "E"),
+                float(payload.get("pct_cambio") or 100.0),
+                float(payload.get("patrimonio_hoy_clp") or 0.0),
+                float(payload.get("cuotas_hoy") or 0.0),
+                float(payload.get("valor_cuota_origen") or 0.0),
+                float(payload.get("cuotas_destino_hoy") or 0.0),
+                float(base.get("cuotas_destino") or payload.get("cuotas_destino_hoy") or 0.0),
+                float(base.get("patrimonio_total_t4_clp") or payload.get("patrimonio_hoy_clp") or 0.0),
+                float(pes.get("patrimonio_total_t4_clp") or 0.0),
+                float(opt.get("patrimonio_total_t4_clp") or 0.0),
+                str(payload.get("veredicto") or ""),
+            ),
+        )
+        conn.commit()
+        return {"ok": True, "id": cur.lastrowid, "fecha_solicitud": ahora_cl}
+
+
+def listar_registro_cambios_fondo(limit: int = 100, db_path=None) -> List[Dict[str, Any]]:
+    from src.database import get_db_connection
+
+    kwargs = {"db_path": db_path} if db_path else {}
+    with get_db_connection(**kwargs) as conn:
+        _ensure_registro_cambios_table(conn)
+        rows = conn.execute(
+            "SELECT * FROM registro_cambios_fondo ORDER BY id DESC LIMIT ?;",
+            (max(1, min(500, int(limit))),),
+        ).fetchall()
+        return [dict(r) for r in rows]

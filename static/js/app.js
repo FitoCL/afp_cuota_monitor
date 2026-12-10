@@ -3043,6 +3043,11 @@ async function verificarNotificacion1830() {
           <span class="cf-arrow">→</span>
           <label>Destino <select class="hud-select cf-ctrl-des">${desOpts}</select></label>
           <label>% <input type="number" class="hud-input cf-pct-input cf-ctrl-pct" min="10" max="100" step="5" value="${esc(st.pct)}" /></label>
+          <div class="cf-actions">
+            <button type="button" class="cf-btn primary cf-btn-save"><i class="fa-solid fa-floppy-disk"></i> Guardar cambio</button>
+            <button type="button" class="cf-btn cf-btn-hist"><i class="fa-solid fa-clock-rotate-left"></i> Historial</button>
+            <button type="button" class="cf-btn cf-btn-export"><i class="fa-solid fa-file-excel"></i> Exportar .xlsx</button>
+          </div>
         </div>
       </div>
     `;
@@ -3184,8 +3189,29 @@ async function verificarNotificacion1830() {
         </div>
       </div>
       <div class="cf-note">${esc(d.nota_metodologia)}</div>
+      <div class="cf-box cf-hist-box">
+        <h5>Historial de Cambios de Fondo Guardados (T+4)</h5>
+        <div class="table-responsive">
+          <table class="hud-table cf-table">
+            <thead>
+              <tr>
+                <th>Solicitud</th>
+                <th>T+4</th>
+                <th>Cuenta</th>
+                <th>AFP</th>
+                <th>Cambio</th>
+                <th>Patrimonio Hoy</th>
+                <th>Cuotas Dest. T+4</th>
+                <th>Patrimonio T+4 Base</th>
+              </tr>
+            </thead>
+            <tbody class="cf-hist-tbody"></tbody>
+          </table>
+        </div>
+      </div>
     `;
 
+    st.lastData = d;
     bindControlEvents(el, containerId, st);
   }
 
@@ -3215,6 +3241,72 @@ async function verificarNotificacion1830() {
       st.pct = v;
       reload();
     });
+
+    q('.cf-btn-save')?.addEventListener('click', async () => {
+      if (!st.lastData) return;
+      const btn = q('.cf-btn-save');
+      if (btn) btn.disabled = true;
+      try {
+        const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+        const res = await fetch('/api/estrategia/cambio-fondo/guardar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
+          body: JSON.stringify({ ...st.lastData, tipo: st.tipo })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (typeof showToast === 'function') showToast('Cambio de fondo T+4 guardado en el historial.');
+        const histBox = q('.cf-hist-box');
+        if (histBox && histBox.classList.contains('open')) {
+          await cargarHistorialCambios(el);
+        }
+      } catch (err) {
+        if (typeof showToast === 'function') showToast(`Error al guardar cambio: ${err.message}`, true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    q('.cf-btn-hist')?.addEventListener('click', async () => {
+      const histBox = q('.cf-hist-box');
+      if (!histBox) return;
+      histBox.classList.toggle('open');
+      if (histBox.classList.contains('open')) {
+        await cargarHistorialCambios(el);
+      }
+    });
+
+    q('.cf-btn-export')?.addEventListener('click', () => {
+      window.location.href = '/api/estrategia/cambio-fondo/historial/export';
+    });
+  }
+
+  async function cargarHistorialCambios(el) {
+    const tbody = el.querySelector('.cf-hist-tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="8">Cargando historial...</td></tr>';
+    try {
+      const res = await fetch('/api/estrategia/cambio-fondo/historial');
+      const data = await res.json();
+      const regs = data.registros || [];
+      if (!regs.length) {
+        tbody.innerHTML = '<tr><td colspan="8">Aún no hay cambios de fondo guardados.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = regs.map((r) => `
+        <tr>
+          <td class="mono">${esc(fmtFechaCl(r.fecha_solicitud))} ${esc((r.fecha_solicitud || '').slice(11, 16))}</td>
+          <td class="mono">${esc(fmtFechaCl(r.fecha_materializacion_t4))}</td>
+          <td>${esc((r.tipo || '').toUpperCase())}</td>
+          <td>${esc(r.afp)}</td>
+          <td class="mono"><strong>${esc(r.fondo_origen)} → ${esc(r.fondo_destino)}</strong> (${esc(r.pct_cambio)}%)</td>
+          <td class="mono">${fmtClp(r.patrimonio_hoy_clp)}</td>
+          <td class="mono">${fmtNum(r.cuotas_destino_t4_base, 4)}</td>
+          <td class="mono"><strong>${fmtClp(r.patrimonio_t4_base_clp)}</strong></td>
+        </tr>
+      `).join('');
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="8" class="text-red">Error: ${esc(err.message)}</td></tr>`;
+    }
   }
 
   async function cargarYRenderizar(containerId) {
