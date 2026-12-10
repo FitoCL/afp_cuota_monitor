@@ -2279,9 +2279,8 @@ html, body {
   font-family: var(--font-mono);
   color: var(--text-muted);
   margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  line-height: 1.25;
 }
 .predictivo-cal-meta {
   font-family: var(--font-mono);
@@ -2521,4 +2520,12 @@ html, body {
     max-height: 92vh !important;
     padding: 12px !important;
   }
+}
+
+/* Leyenda de Cuota de Mercado compacta para evitar recorte de PLANVITAL */
+#share-chart-legend,
+.share-legend,
+.donut-legend {
+  font-size: 0.66rem;
+  gap: 4px 8px;
 }
