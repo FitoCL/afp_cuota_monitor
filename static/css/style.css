@@ -2481,3 +2481,44 @@ html, body {
   color: #fbbf24;
   animation: none;
 }
+
+/* Auditoría Responsive: evitar desbordes horizontales y asegurar adaptación fluida */
+html, body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+.hud-card,
+.kpi-card,
+.sidebar-panel,
+.inv-metric-card,
+.cf-card,
+.cf-box {
+  min-width: 0;
+}
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+@media (max-width: 1150px) {
+  .kpi-grid {
+    grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)) !important;
+  }
+  .bottom-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+@media (max-width: 720px) {
+  .inv-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .inv-form-row {
+    grid-template-columns: 1fr !important;
+  }
+  .hud-modal-content {
+    width: 96vw !important;
+    max-width: 96vw !important;
+    max-height: 92vh !important;
+    padding: 12px !important;
+  }
+}
