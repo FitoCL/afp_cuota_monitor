@@ -354,48 +354,101 @@ def guardar_registro_cambio_fondo(payload: Dict[str, Any], db_path=None) -> Dict
     from datetime import datetime
     from zoneinfo import ZoneInfo
     from src.database import get_db_connection
+    from src.repository import sincronizar_historial_inversion
 
-    ahora_cl = datetime.now(ZoneInfo("America/Santiago")).strftime("%Y-%m-%d %H:%M:%S")
+    ahora_dt = datetime.now(ZoneInfo("America/Santiago"))
+    ahora_cl = ahora_dt.strftime("%Y-%m-%d %H:%M:%S")
+    hoy_cl = ahora_dt.strftime("%Y-%m-%d")
     esc = payload.get("escenarios_transito") or {}
     base = esc.get("base") or {}
     pes = esc.get("pesimista") or {}
     opt = esc.get("optimista") or {}
 
+    tipo_c = str(payload.get("tipo") or "obligatorio").lower()
+    afp_c = str(payload.get("afp") or "CAPITAL").upper()
+    fo_c = str(payload.get("fondo_origen") or "B").upper()
+    fd_c = str(payload.get("fondo_destino") or "E").upper()
+    pct_c = float(payload.get("pct_cambio") or 100.0)
+    cuotas_t4_base = float(base.get("cuotas_destino") or payload.get("cuotas_destino_hoy") or 0.0)
+
+    vals = (
+        ahora_cl,
+        str(payload.get("fecha_materializacion_t4") or ""),
+        tipo_c,
+        afp_c,
+        fo_c,
+        fd_c,
+        pct_c,
+        float(payload.get("patrimonio_hoy_clp") or 0.0),
+        float(payload.get("cuotas_hoy") or 0.0),
+        float(payload.get("valor_cuota_origen") or 0.0),
+        float(payload.get("cuotas_destino_hoy") or 0.0),
+        cuotas_t4_base,
+        float(base.get("patrimonio_total_t4_clp") or payload.get("patrimonio_hoy_clp") or 0.0),
+        float(pes.get("patrimonio_total_t4_clp") or 0.0),
+        float(opt.get("patrimonio_total_t4_clp") or 0.0),
+        str(payload.get("veredicto") or ""),
+    )
+
     kwargs = {"db_path": db_path} if db_path else {}
     with get_db_connection(**kwargs) as conn:
         _ensure_registro_cambios_table(conn)
-        cur = conn.execute(
+        existing = conn.execute(
             """
-            INSERT INTO registro_cambios_fondo (
-                fecha_solicitud, fecha_materializacion_t4, tipo, afp,
-                fondo_origen, fondo_destino, pct_cambio,
-                patrimonio_hoy_clp, cuotas_origen, vc_origen,
-                cuotas_destino_hoy, cuotas_destino_t4_base,
-                patrimonio_t4_base_clp, patrimonio_t4_pes_clp, patrimonio_t4_opt_clp,
-                veredicto
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            SELECT id FROM registro_cambios_fondo
+            WHERE substr(fecha_solicitud, 1, 10) = ? AND tipo = ? AND afp = ? AND fondo_origen = ? AND fondo_destino = ?
+            ORDER BY id DESC LIMIT 1;
             """,
-            (
-                ahora_cl,
-                str(payload.get("fecha_materializacion_t4") or ""),
-                str(payload.get("tipo") or "obligatorio"),
-                str(payload.get("afp") or "CAPITAL"),
-                str(payload.get("fondo_origen") or "B"),
-                str(payload.get("fondo_destino") or "E"),
-                float(payload.get("pct_cambio") or 100.0),
-                float(payload.get("patrimonio_hoy_clp") or 0.0),
-                float(payload.get("cuotas_hoy") or 0.0),
-                float(payload.get("valor_cuota_origen") or 0.0),
-                float(payload.get("cuotas_destino_hoy") or 0.0),
-                float(base.get("cuotas_destino") or payload.get("cuotas_destino_hoy") or 0.0),
-                float(base.get("patrimonio_total_t4_clp") or payload.get("patrimonio_hoy_clp") or 0.0),
-                float(pes.get("patrimonio_total_t4_clp") or 0.0),
-                float(opt.get("patrimonio_total_t4_clp") or 0.0),
-                str(payload.get("veredicto") or ""),
-            ),
-        )
+            (hoy_cl, tipo_c, afp_c, fo_c, fd_c),
+        ).fetchone()
+
+        if existing:
+            reg_id = existing["id"]
+            conn.execute(
+                """
+                UPDATE registro_cambios_fondo SET
+                    fecha_solicitud = ?, fecha_materializacion_t4 = ?, tipo = ?, afp = ?,
+                    fondo_origen = ?, fondo_destino = ?, pct_cambio = ?,
+                    patrimonio_hoy_clp = ?, cuotas_origen = ?, vc_origen = ?,
+                    cuotas_destino_hoy = ?, cuotas_destino_t4_base = ?,
+                    patrimonio_t4_base_clp = ?, patrimonio_t4_pes_clp = ?, patrimonio_t4_opt_clp = ?,
+                    veredicto = ?
+                WHERE id = ?;
+                """,
+                vals + (reg_id,),
+            )
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO registro_cambios_fondo (
+                    fecha_solicitud, fecha_materializacion_t4, tipo, afp,
+                    fondo_origen, fondo_destino, pct_cambio,
+                    patrimonio_hoy_clp, cuotas_origen, vc_origen,
+                    cuotas_destino_hoy, cuotas_destino_t4_base,
+                    patrimonio_t4_base_clp, patrimonio_t4_pes_clp, patrimonio_t4_opt_clp,
+                    veredicto
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                vals,
+            )
+            reg_id = cur.lastrowid
+
+        # Autoconfigurar Mi Inversión con el nuevo fondo y cuotas simuladas (para seguimiento diario T+4)
+        if pct_c >= 99.9 and cuotas_t4_base > 0:
+            conn.execute(
+                """
+                UPDATE mi_inversion
+                SET afp = ?, fondo = ?, cuotas_fijas = ?, updated_at = datetime('now')
+                WHERE tipo = ?;
+                """,
+                (afp_c, fd_c, round(cuotas_t4_base, 2), tipo_c),
+            )
         conn.commit()
-        return {"ok": True, "id": cur.lastrowid, "fecha_solicitud": ahora_cl}
+
+    if pct_c >= 99.9 and cuotas_t4_base > 0:
+        sincronizar_historial_inversion(tipo=tipo_c, db_path=db_path)
+
+    return {"ok": True, "id": reg_id, "fecha_solicitud": ahora_cl}
 
 
 def listar_registro_cambios_fondo(limit: int = 100, db_path=None) -> List[Dict[str, Any]]:

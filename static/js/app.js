@@ -3254,10 +3254,11 @@ async function verificarNotificacion1830() {
           body: JSON.stringify({ ...st.lastData, tipo: st.tipo })
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        if (typeof showToast === 'function') showToast('Cambio de fondo T+4 guardado en el historial.');
-        const histBox = q('.cf-hist-box');
-        if (histBox && histBox.classList.contains('open')) {
-          await cargarHistorialCambios(el);
+        if (typeof showToast === 'function') showToast('Cambio de fondo T+4 guardado y aplicado a Mi Inversión.');
+        if (typeof cargarMiInversion === 'function') await cargarMiInversion();
+        const modalHist = document.getElementById('modal-cf-historial');
+        if (modalHist && !modalHist.classList.contains('hidden')) {
+          await cargarHistorialCambios();
         }
       } catch (err) {
         if (typeof showToast === 'function') showToast(`Error al guardar cambio: ${err.message}`, true);
@@ -3267,12 +3268,8 @@ async function verificarNotificacion1830() {
     });
 
     q('.cf-btn-hist')?.addEventListener('click', async () => {
-      const histBox = q('.cf-hist-box');
-      if (!histBox) return;
-      histBox.classList.toggle('open');
-      if (histBox.classList.contains('open')) {
-        await cargarHistorialCambios(el);
-      }
+      abrirModalHistorialCambios();
+      await cargarHistorialCambios();
     });
 
     q('.cf-btn-export')?.addEventListener('click', () => {
@@ -3280,8 +3277,56 @@ async function verificarNotificacion1830() {
     });
   }
 
-  async function cargarHistorialCambios(el) {
-    const tbody = el.querySelector('.cf-hist-tbody');
+  function abrirModalHistorialCambios() {
+    let modal = document.getElementById('modal-cf-historial');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'modal-cf-historial';
+      modal.className = 'hud-modal hidden';
+      modal.style.zIndex = '1200';
+      modal.innerHTML = `
+        <div class="hud-modal-content" style="max-width: 980px;">
+          <div class="hud-modal-header">
+            <div>
+              <h3><i class="fa-solid fa-clock-rotate-left"></i> Historial de Cambios de Fondo (T+4)</h3>
+              <p class="modal-subtitle">Registros guardados en SQLite con simulación previa y cuotas resultantes</p>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button type="button" class="cf-btn" id="cf-modal-export-btn"><i class="fa-solid fa-file-excel"></i> Exportar .xlsx</button>
+              <button type="button" class="btn-close-modal" id="cf-modal-close-btn">&times;</button>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="hud-table cf-table">
+              <thead>
+                <tr>
+                  <th>Solicitud</th>
+                  <th>T+4</th>
+                  <th>Cuenta</th>
+                  <th>AFP</th>
+                  <th>Cambio</th>
+                  <th>Patrimonio Hoy</th>
+                  <th>Cuotas Dest. T+4</th>
+                  <th>Patrimonio T+4 Base</th>
+                </tr>
+              </thead>
+              <tbody id="cf-modal-hist-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+      modal.querySelector('#cf-modal-close-btn')?.addEventListener('click', () => modal.classList.add('hidden'));
+      modal.querySelector('#cf-modal-export-btn')?.addEventListener('click', () => {
+        window.location.href = '/api/estrategia/cambio-fondo/historial/export';
+      });
+      modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.add('hidden'); });
+    }
+    modal.classList.remove('hidden');
+  }
+
+  async function cargarHistorialCambios() {
+    const tbody = document.getElementById('cf-modal-hist-tbody');
     if (!tbody) return;
     tbody.innerHTML = '<tr><td colspan="8">Cargando historial...</td></tr>';
     try {
